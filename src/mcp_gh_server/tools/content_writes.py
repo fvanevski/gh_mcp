@@ -55,7 +55,8 @@ def _validate_materialized_files(app: AppContext, files: list[CommitFile]) -> No
             raise RequestRejected(
                 "Request exceeds MCP_GH_MAX_FILE_BYTES.",
                 internal_message=(
-                    f"file {file.path!r} exceeds MCP_GH_MAX_FILE_BYTES={app.settings.max_file_bytes}"
+                    f"file {file.path!r} exceeds "
+                    f"MCP_GH_MAX_FILE_BYTES={app.settings.max_file_bytes}"
                 ),
             )
         total_bytes += size

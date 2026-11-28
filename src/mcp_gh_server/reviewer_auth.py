@@ -107,7 +107,8 @@ class ReviewerPrincipal:
         returned_installation_id = installation.get("id")
         if returned_installation_id != installation_id:
             raise WritePolicyDenied(
-                "Configured reviewer installation is not the installation for the target repository",
+                "Configured reviewer installation is not the installation for "
+                "the target repository",
                 public_message="Reviewer installation does not match the target repository.",
             )
         permissions = installation.get("permissions")

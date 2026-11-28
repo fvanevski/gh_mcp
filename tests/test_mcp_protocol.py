@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -1229,3 +1230,175 @@ else:
         assert replay.structured_content["already_resolved"] is True
         assert replay.structured_content["write_completed"] is False
         assert state_path.read_text() == "1"
+
+
+def _configure_refusal_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transport: str
+) -> Path:
+    """Use actual public tools with a read-only fake gh and an invocation ledger."""
+    calls = tmp_path / "calls.jsonl"
+    fake = tmp_path / "gh"
+    fake.write_text(
+        r"""#!/usr/bin/env python3
+import json, pathlib, sys
+
+args = sys.argv[1:]
+with pathlib.Path(__CALLS__).open("a") as log:
+    log.write(json.dumps(args) + "\n")
+assert args[0] == "api"
+assert "-f" not in args and "-F" not in args and "--input" not in args
+if "-X" in args:
+    assert args[args.index("-X") + 1] == "GET"
+endpoint = args[1]
+responses = {
+    "repos/octo/repo/git/ref/heads/feature": {"object": {"sha": "a" * 40}},
+    "repos/octo/repo": {"node_id": "R_fixture"},
+    "repos/octo/repo/git/commits/" + "a" * 40: {"tree": {"sha": "b" * 40}},
+    "repos/octo/repo/git/trees/" + "b" * 40: {
+        "tree": [{"path": "private-fixture.txt", "sha": "c" * 40,
+                  "type": "blob", "mode": "100644", "size": 3}]
+    },
+    "repos/octo/repo/git/blobs/" + "c" * 40: {
+        "sha": "c" * 40, "encoding": "base64", "content": "b2xk"
+    },
+    "repos/octo/repo/pulls/19": {"head": {"sha": "d" * 40}, "user": {"login": "author"}},
+}
+print(json.dumps(responses[endpoint]))
+""".replace("__CALLS__", repr(str(calls)))
+    )
+    fake.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    env_file = tmp_path / "empty.env"
+    env_file.write_text("")
+    settings = {
+        "GITHUB_TOKEN": "synthetic-ordinary-fixture",
+        "MCP_GH_ENV_FILE": str(env_file),
+        "MCP_GH_TRANSPORT": transport,
+        "MCP_GH_ALLOW_WRITE_COMMANDS": "true",
+        "MCP_GH_ALLOW_CONTENT_COMMITS": "true",
+        "MCP_GH_ALLOWED_REPOSITORIES": "octo/repo",
+        "MCP_GH_ALLOWED_OWNERS": "",
+        "MCP_GH_MAX_FILE_BYTES": "64",
+        "MCP_GH_MAX_COMMIT_BYTES": "512",
+        "MCP_GH_MAX_COMMIT_FILES": "100",
+        "MCP_GH_REVIEWER_TOKEN": "",
+        "MCP_GH_REVIEWER_LOGIN": "",
+        "MCP_GH_REVIEWER_APP_ID": "",
+        "MCP_GH_REVIEWER_INSTALLATION_ID": "",
+        "MCP_GH_REVIEWER_PRIVATE_KEY_FILE": "",
+    }
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+    return calls
+
+
+async def _assert_public_refusals(session: ClientSession, calls: Path) -> None:
+    await session.initialize()
+    commit: dict[str, Any] = {
+        "owner": "octo",
+        "repo": "repo",
+        "branch": "feature",
+        "expected_head_sha": "a" * 40,
+        "commit_message": "Update fixture",
+        "files": [{"path": "private-fixture.txt", "content": "new"}],
+    }
+    cases: list[tuple[str, dict[str, Any], str]] = [
+        ("gh_commit_files", {**commit, "commit_message": " "}, "commit_message must not be empty"),
+        (
+            "gh_commit_files",
+            {**commit, "files": [{"path": "private-fixture.txt", "content": "x" * 65}]},
+            "MCP_GH_MAX_FILE_BYTES",
+        ),
+        (
+            "gh_commit_files",
+            {**commit, "expected_head_sha": "f" * 40},
+            "precondition failed",
+        ),
+        (
+            "gh_patch_files",
+            {
+                "owner": "octo",
+                "repo": "repo",
+                "branch": "feature",
+                "expected_head_sha": "a" * 40,
+                "commit_message": "Update fixture",
+                "patches": [
+                    {
+                        "path": "private-fixture.txt",
+                        "edits": [{"old_text": "missing", "new_text": "new"}],
+                    }
+                ],
+            },
+            "old_text was not found",
+        ),
+        (
+            "gh_approve_pr",
+            {
+                "owner": "octo",
+                "repo": "repo",
+                "number": 19,
+                "expected_head_sha": "d" * 40,
+                "expected_reviewer_login": "reviewer",
+            },
+            "reviewer_not_configured",
+        ),
+    ]
+    for name, arguments, marker in cases:
+        result = await session.call_tool(name, arguments)
+        assert result.is_error is True
+        assert marker in _first_text(result)
+        assert "private-fixture.txt" not in result.model_dump_json()
+        info = await session.call_tool("gh_server_info", {})
+        assert info.is_error is False
+    assert len((await session.list_tools()).tools) == 65
+
+    observed = [json.loads(line) for line in calls.read_text().splitlines()]
+    assert [args[1] for args in observed] == [
+        "repos/octo/repo/git/ref/heads/feature",
+        "repos/octo/repo/git/ref/heads/feature",
+        "repos/octo/repo",
+        "repos/octo/repo/git/commits/" + "a" * 40,
+        "repos/octo/repo/git/trees/" + "b" * 40,
+        "repos/octo/repo/git/blobs/" + "c" * 40,
+        "repos/octo/repo/pulls/19",
+    ]
+    assert all(args[0] == "api" for args in observed)
+    assert all("-X" not in args or args[args.index("-X") + 1] == "GET" for args in observed)
+    assert all("--input" not in args and "-f" not in args and "-F" not in args for args in observed)
+
+
+@pytest.mark.asyncio
+async def test_public_refusals_stdio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _configure_refusal_fixture(tmp_path, monkeypatch, "stdio")
+    project = Path(__file__).resolve().parents[1]
+    server = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "mcp_gh_server"],
+        cwd=project,
+        env=os.environ.copy(),
+    )
+    async with (
+        stdio_client(server) as streams,
+        ClientSession(*streams) as session,
+    ):
+        await _assert_public_refusals(session, calls)
+
+
+@pytest.mark.asyncio
+async def test_public_refusals_streamable_http(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _configure_refusal_fixture(tmp_path, monkeypatch, "streamable-http")
+    get_settings.cache_clear()
+    app = mcp.streamable_http_app(stateless_http=True)
+    base_url = "http://127.0.0.1:8766"
+    try:
+        async with (
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=base_url) as client,
+            streamable_http_client(f"{base_url}/mcp", http_client=client) as streams,
+            ClientSession(*streams) as session,
+        ):
+            await _assert_public_refusals(session, calls)
+    finally:
+        get_settings.cache_clear()

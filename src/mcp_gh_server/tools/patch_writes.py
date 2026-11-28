@@ -271,7 +271,8 @@ async def _resolve_all_patches(
             raise RequestRejected(
                 "Request exceeds MCP_GH_MAX_FILE_BYTES.",
                 internal_message=(
-                    f"file {patch.path!r} exceeds MCP_GH_MAX_FILE_BYTES={app.settings.max_file_bytes}"
+                    f"file {patch.path!r} exceeds "
+                    f"MCP_GH_MAX_FILE_BYTES={app.settings.max_file_bytes}"
                 ),
             )
 
@@ -313,7 +314,8 @@ async def _resolve_all_patches(
         raise RequestRejected(
             "Request exceeds MCP_GH_MAX_COMMIT_BYTES.",
             internal_message=(
-                f"patched file contents exceed MCP_GH_MAX_COMMIT_BYTES={app.settings.max_commit_bytes}"
+                f"patched file contents exceed "
+                f"MCP_GH_MAX_COMMIT_BYTES={app.settings.max_commit_bytes}"
             ),
         )
     return resolved

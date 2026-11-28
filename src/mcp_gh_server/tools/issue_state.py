@@ -52,7 +52,8 @@ def _parse_issue_state_snapshot(raw: object, *, expected_number: int) -> _IssueS
         raise RuntimeError("GitHub returned a non-object issue state response")
     if "pull_request" in raw:
         raise OperationalRefusal(
-            "gh_set_issue_state accepts issues only; the requested number identifies a pull request",
+            "gh_set_issue_state accepts issues only; the requested number "
+            "identifies a pull request",
             public_message=(
                 "gh_set_issue_state accepts issues only; the number identifies a pull request."
             ),

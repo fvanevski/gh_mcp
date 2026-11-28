@@ -13,8 +13,17 @@ from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
-from mcp_gh_server.operational_errors import OperationalMCPServer, WritePolicyDenied
+from mcp_gh_server.operational_errors import (
+    OperationalMCPServer,
+    RequestRejected,
+    WritePolicyDenied,
+)
 from mcp_gh_server.request_governor import GitHubRequestError
+from mcp_gh_server.tools.workflow_dispatch import (
+    WorkflowDispatchDuplicateError,
+    WorkflowDispatchRefAmbiguityError,
+    WorkflowDispatchUncertainError,
+)
 from mcp_gh_server.write_contracts import WritePreconditionMismatch
 
 PRIVATE_MARKER = "synthetic-private-detail"
@@ -27,6 +36,16 @@ def _probe_server() -> OperationalMCPServer[None]:
     async def probe(case: str) -> str:
         if case == "policy":
             raise WritePolicyDenied(PRIVATE_MARKER, public_message="MCP_GH_ALLOW_WRITE_COMMANDS")
+        if case == "request_rejected":
+            raise RequestRejected("Request rejected", internal_message=PRIVATE_MARKER)
+        if case == "unexpected_value":
+            raise ValueError(PRIVATE_MARKER)
+        if case == "workflow_duplicate":
+            raise WorkflowDispatchDuplicateError(PRIVATE_MARKER)
+        if case == "workflow_ambiguous_ref":
+            raise WorkflowDispatchRefAmbiguityError(PRIVATE_MARKER)
+        if case == "workflow_uncertain":
+            raise WorkflowDispatchUncertainError(PRIVATE_MARKER)
         if case == "precondition":
             raise WritePreconditionMismatch(PRIVATE_MARKER)
         if case == "transport":
@@ -55,6 +74,11 @@ async def _check_errors(session: ClientSession) -> None:
     await session.initialize()
     expectations = {
         "policy": "MCP_GH_ALLOW_WRITE_COMMANDS",
+        "request_rejected": "Request rejected",
+        "unexpected_value": "Error executing tool probe",
+        "workflow_duplicate": "Matching nonterminal workflow dispatch exists",
+        "workflow_ambiguous_ref": "both a branch and tag",
+        "workflow_uncertain": "do not retry automatically",
         "precondition": "precondition failed",
         "transport": "do not retry automatically",
         "rate": "gh_get_api_rate_status",
@@ -70,7 +94,7 @@ async def _check_errors(session: ClientSession) -> None:
         assert result.content
         assert expected in result.content[0].text
         assert PRIVATE_MARKER not in result.model_dump_json()
-        if case in {"unexpected", "nested"}:
+        if case in {"unexpected", "unexpected_value", "nested"}:
             assert result.content[0].text == "Error executing tool probe"
         assert {tool.name for tool in (await session.list_tools()).tools} == {"probe"}
     alive: Any = await session.call_tool("probe", {"case": "alive"})

@@ -129,3 +129,54 @@ identity and ask operator to attach it to Central.
 
 Central retains architecture and semantic changes, review, version/release
 decision, PR creation, Codex, merge and deployment authority.
+
+
+## Central follow-up: preserve explicit write refusals
+
+The initial locked candidate `40e7a4009f22cbb9eabf86e98febfeab4de62397`
+reproduced the SDK regression and passed 832 offline tests plus seven separate
+read-only integration tests. The SDK and mcp-types lock upgrade is accepted
+and must remain unchanged.
+
+Central identified additional intentional public write refusals that SDK 2.3
+would otherwise mask: request bounds, exact-context patch rejection, exact
+branch/head/state mismatch, reviewer identity/configuration, and guarded
+workflow conflicts/uncertain outcomes. These are the same error-boundary
+invariant, not new write functionality. RequestRejected preserves ValueError
+inheritance and separates safe guidance from private details. OperationalRefusal
+preserves RuntimeError inheritance; explicit subclasses/instances project
+authorization and workflow refusal guidance. Existing WritePreconditionMismatch
+is used for explicit state conflicts. Unclassified exceptions remain masked.
+No conditions, mutation order, retry decisions, or result schemas change.
+Never convert arbitrary unexpected validation, malformed response or readback
+exceptions into public messages.
+
+### Superseding local execution plan
+
+Run the corrected-head campaign only: authenticate the exact new commit/tree,
+reuse the qualified SDK 2.3.0 environment and unchanged lock, and exercise
+tests/test_mcp_protocol.py and tests/test_operational_errors.py first.
+The real-tool tests cover preflight input, configured byte bounds, stale ref,
+missing exact patch context and missing reviewer configuration through both
+transports, with an exact read-only fake-gh call ledger. Existing deterministic
+tests continue to cover the remaining domain refusal predicates. The probe
+also covers deliberate request errors, unknown ValueError masking and
+workflow duplicate/ref ambiguity/uncertainty messages through both transports.
+
+Retain original baseline/reproduction/lock evidence at its actual execution
+identity; do not repeat dependency discovery or regression reproduction.
+Run all corrected-candidate commands above at final exact head, including
+both changed Python tests, and the separate read-only integration suite.
+Confirm all 65 schemas and annotations still match the baseline. Use the
+existing candidate scratch environment if its interpreter, lock and editable
+source binding can be authenticated.
+
+Local authority permits only Ruff import/format and equivalent mechanical
+typing/line-wrapping corrections, plus environment and evidence handling.
+Never change conditions, messages, exception classification or assertions
+without Central adjudication. If mechanics are changed, publish one narrow
+non-force commit only on issue/93 and rerun affected and final-head gates.
+No PR creation, live mutation, service change, dependency update or production
+deployment. Return one compact private archive with final identities, actual
+commands, receipts, new regression results, schema comparison, unchanged lock
+proof and canonical GHDEV-10 friction. Preserve original archive separately.
