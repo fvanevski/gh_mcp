@@ -65,9 +65,7 @@ def _thread(
     return payload
 
 
-def _snapshot(
-    payload: dict[str, Any], *, head: str = HEAD, base: str = "a" * 40
-) -> list[Any]:
+def _snapshot(payload: dict[str, Any], *, head: str = HEAD, base: str = "a" * 40) -> list[Any]:
     return [_pr(base_sha=base, head_sha=head), payload, _pr(base_sha=base, head_sha=head)]
 
 
@@ -313,9 +311,7 @@ async def test_duplicate_comment_ids_cannot_supply_resolution_fingerprint() -> N
     connection["nodes"].append(_comment("PRRC_one", "Duplicate identity"))
     connection["totalCount"] = 2
     client = FakeGhClient(_snapshot(payload))
-    evidence = await gh_get_pr_review_thread(
-        "octo", "repo", 19, HEAD, THREAD, ctx=_context(client)
-    )
+    evidence = await gh_get_pr_review_thread("octo", "repo", 19, HEAD, THREAD, ctx=_context(client))
     assert evidence.discussion_sha256 is None
 
 
