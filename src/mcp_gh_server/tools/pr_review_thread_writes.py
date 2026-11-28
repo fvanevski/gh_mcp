@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -12,6 +13,7 @@ from ..pr_review_thread_write_models import PullRequestReviewThreadResolutionRes
 from ..request_governor import GitHubRequestError, GitHubRequestResult
 from ..tooling import OBJECT_SHA_RE, AppContext, app_from_context, logger, require_write_enabled
 from ..write_contracts import (
+    WriteOutcomeMetadata,
     WritePrecondition,
     WritePreconditionMismatch,
     execute_write_readback,
@@ -84,7 +86,7 @@ async def resolve_pr_review_thread(
         current: PullRequestReviewThreadResult | None,
         *,
         already_resolved: bool = False,
-        outcome: dict[str, Any],
+        outcome: WriteOutcomeMetadata,
     ) -> PullRequestReviewThreadResolutionResult:
         thread = current.thread if current is not None else None
         return PullRequestReviewThreadResolutionResult(
@@ -101,7 +103,12 @@ async def resolve_pr_review_thread(
             ),
             resolved_by=thread.resolved_by if thread is not None else None,
             already_resolved=already_resolved,
-            **outcome,
+            precondition_checked=outcome.precondition_checked,
+            write_completed=outcome.write_completed,
+            readback_completed=outcome.readback_completed,
+            state_matches_requested=outcome.state_matches_requested,
+            warning=outcome.warning,
+            request_id=outcome.request_id,
         )
 
     if initial_thread.is_resolved:
@@ -113,10 +120,12 @@ async def resolve_pr_review_thread(
             state_matches_requested=True,
             warning="Conversation was already resolved; no mutation attempted.",
         )
-        return result_from(initial, already_resolved=True, outcome=outcome.model_dump())
+        return result_from(initial, already_resolved=True, outcome=outcome)
 
     if initial_thread.viewer_can_resolve is not True:
-        raise WritePreconditionMismatch("Viewer cannot resolve this conversation; no write attempted")
+        raise WritePreconditionMismatch(
+            "Viewer cannot resolve this conversation; no write attempted"
+        )
 
     async def check_current() -> tuple[str | None, bool, bool | None]:
         snapshot = await read_snapshot(expected_head)
@@ -132,15 +141,38 @@ async def resolve_pr_review_thread(
         )
 
     async def write() -> GitHubRequestResult[Any]:
-        response = await app.client.run_with_metadata(
-            "api",
-            "graphql",
-            "-f",
-            f"query={_RESOLVE_THREAD_MUTATION}",
-            "-f",
-            f"threadId={thread_id}",
-        )
-        payload = response.value
+        try:
+            response = await app.client.run_with_metadata(
+                "api",
+                "graphql",
+                "-f",
+                f"query={_RESOLVE_THREAD_MUTATION}",
+                "-f",
+                f"threadId={thread_id}",
+                json_output=False,
+            )
+        except GitHubRequestError as exc:
+            # GraphQL can return errors with an HTTP success status. This is not
+            # definitive evidence that a mutation had no effect.
+            if (
+                exc.status_code is not None
+                and 200 <= exc.status_code < 300
+                and not exc.rate_limited
+                and not exc.governor_blocked
+            ):
+                raise GitHubRequestError(
+                    "GraphQL mutation outcome is uncertain",
+                    status_code=exc.status_code,
+                    ambiguous=True,
+                    metadata=exc.metadata,
+                ) from exc
+            raise
+        raw = response.value
+        stdout = raw.get("stdout") if isinstance(raw, dict) else None
+        try:
+            payload = json.loads(stdout) if isinstance(stdout, str) else None
+        except json.JSONDecodeError:
+            payload = None
         data = payload.get("data") if isinstance(payload, dict) else None
         resolution = data.get("resolveReviewThread") if isinstance(data, dict) else None
         thread = resolution.get("thread") if isinstance(resolution, dict) else None
@@ -179,4 +211,4 @@ async def resolve_pr_review_thread(
         readback=readback,
         state_matches_requested=matches,
     )
-    return result_from(execution.readback_value, outcome=execution.outcome.model_dump())
+    return result_from(execution.readback_value, outcome=execution.outcome)
