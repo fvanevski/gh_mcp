@@ -233,14 +233,7 @@ class GhClient:
         command_timeout = timeout if timeout is not None else self.settings.command_timeout_seconds
         env = self._environment()
 
-        process = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-            start_new_session=os.name == "posix",
-        )
+        process = await _start_gh_process(cmd, stdin=asyncio.subprocess.DEVNULL, env=env)
         stdout = process.stdout
         raw_stderr = process.stderr
         assert stdout is not None
@@ -330,15 +323,10 @@ class GhClient:
         command_timeout = timeout if timeout is not None else self.settings.command_timeout_seconds
         env = self._environment()
 
-        process = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdin=(
-                asyncio.subprocess.PIPE if stdin_text is not None else asyncio.subprocess.DEVNULL
-            ),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        process = await _start_gh_process(
+            cmd,
+            stdin=asyncio.subprocess.PIPE if stdin_text is not None else asyncio.subprocess.DEVNULL,
             env=env,
-            start_new_session=os.name == "posix",
         )
         try:
             stdout_bytes, stderr_bytes = await asyncio.wait_for(
@@ -457,6 +445,30 @@ class GhClient:
         if self.settings.github_token is not None:
             env["GH_TOKEN"] = self.settings.github_token.get_secret_value()
         return env
+
+
+async def _start_gh_process(
+    cmd: list[str], *, stdin: int, env: dict[str, str]
+) -> asyncio.subprocess.Process:
+    """Normalize local launch failures before command execution or response handling."""
+    try:
+        return await asyncio.create_subprocess_exec(
+            *cmd,
+            stdin=stdin,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+            start_new_session=os.name == "posix",
+        )
+    except OSError as exc:
+        # Do not include argv, environment, or arbitrary OS exception text in
+        # the public operational error. Launch failures are not HTTP failures.
+        raise GitHubRequestError(
+            f"Could not launch gh subprocess (errno={exc.errno}); check the local executable "
+            "and process resources.",
+            retryable=False,
+            ambiguous=False,
+        ) from exc
 
 
 def _request_policy(args: tuple[str, ...]) -> GitHubRequestPolicy:

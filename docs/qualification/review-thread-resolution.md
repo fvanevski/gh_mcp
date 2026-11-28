@@ -417,3 +417,89 @@ COMMANDS_MATCH_HANDOFF: "yes"
 
 Retain material friction even if recovered. Distinguish product/test failure from
 command-shape failure, and never retry in defiance of a deterministic correction.
+
+## Follow-up: exact-head transport-launch remediation validation
+
+This section supersedes the original campaign execution instructions for the
+post-review validation only. The original sections remain provenance. The kickoff
+supplies the new exact commit; its parent must be
+`82fd7182a2303dc224dbef2e96c552bcaa0bea08`, base main `1d0933376d1ab45d96a8ecc64f14e9d995c5697c`.
+
+Scope: B1 (typed local subprocess launch failures), D1 (65-tool documentation),
+D2 (fresh unresolved deployment fixture). CPU only; no dependency modernization,
+live venv maintenance, real mutation, service restart, or fixture recreation.
+Use Build solely for authorized isolated setup and environment recovery, and
+repository-native verification. Do not edit source/tests/docs/config/lock, commit
+or push. Central owns semantic review and correction. Do not run the old campaign
+again. Prior successful live fixture PR #91 remains untouched and must retain
+the reserved unresolved conversation for post-merge acceptance.
+
+1. From the live checkout, verify origin identity and inspect status, worktrees
+   and remote refs without modifying its checkout. Fetch main and issue/90 before
+   creating a uniquely named detached scratch worktree at the exact kickoff SHA.
+   Verify fetched refs, parent, worktree HEAD, clean state and bounded delta.
+   Stop on unexpected ref movement; no reset, rebase, force, or checkout of live
+   source. Use fresh collision-safe scratch root and separate isolated venv
+   (`UV_PROJECT_ENVIRONMENT` absolute path inside scratch). No production changes.
+   Prefer actual live Python patch version if available without changing host.
+2. From candidate, read AGENTS.md and current release gate. Use the locked
+   environment (unchanged dependency pins and lock), with no live credentials
+   or .env fallback for deterministic checks. Retain actual tool versions and
+   import paths; use the existing offline fixture environment per section B.
+3. Execute these commands directly in the candidate worktree, record actual exit
+   status, complete sanitized native output and pytest counts/skip reasons:
+
+```bash
+gh --version
+uv lock --check
+uv sync --locked --dev
+uv pip check --python "$UV_PROJECT_ENVIRONMENT/bin/python"
+uv run --locked pytest tests/test_gh_client.py tests/test_pr_review_thread_resolution.py tests/test_graphql_request_policy.py tests/test_pr_review_thread.py tests/test_reviewer_client_isolation.py tests/test_mcp_protocol.py tests/test_release_gate_0_10_0.py
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked --with-requirements requirements-typecheck.txt pyrefly check
+uv run --locked --with-requirements requirements-typecheck.txt pyrefly check tests/exercise_tools.py tests/test_gh_client.py tests/test_graphql_request_policy.py tests/test_mcp_protocol.py tests/test_pr_review_thread_resolution.py tests/test_release_gate_0_9_0.py tests/test_release_gate_0_10_0.py tests/test_tool_return_models.py tests/test_tool_schema_snapshot.py tests/test_write_schema_policy.py tests/test_write_surface_contract.py tests/test_write_transport_metadata.py tests/test_write_wrappers.py
+uv run --locked pytest
+git diff --check
+git diff --check 1d0933376d1ab45d96a8ecc64f14e9d995c5697c HEAD
+```
+
+4. Explicitly report new launch regression scenario membership and results:
+   read/write/stream x ENOENT/EACCES/EMFILE, launch cancellation, and actual
+   public facade through real GhClient for mutation launch failure, confirmed
+   mutation then readback launch failure, and ambiguous mutation then readback
+   launch failure. Assert existing no-replay, typed state and redaction invariants;
+   no test adaptation or suppression. Run the seven read-only integration tests
+   separately using the authorized ordinary credential as in original campaign,
+   never print credentials. If unavailable, mark NOT_RUN and return reason.
+   A native gate failure is a finding, not permission to alter the candidate.
+   Recover ordinary environment/setup problems and complete independent checks.
+5. Final remote PR/head/base and local clean-state proof; report no source or
+   production mutation. Previous fixture evidence remains at its original SHA
+   and Central adjudicates criterion-level reuse; never relabel it as this run.
+
+Evidence route: one sanitized private archive, not public GitHub evidence.
+Use original evidence integrity/privacy and friction rules above, with this
+reduced required matrix: summary.md (result, scope, identities, limitations);
+source.json (initial/final exact refs, tree, clean state, complete changed path
+list, unchanged dependency lock blob); gates-final.json (every literal command,
+cwd, exit, runtime, counts/skips, start/end UTC, exact source), sanitized
+native gate transcripts including complete changed-test Pyrefly invocation and
+output; regression-outcomes.json (13 new cases by name and disposition);
+friction.yaml (canonical ledger above); manifest.json (all payload paths,
+SHA-256, bytes, criterion, provenance, omissions). Record actual venv/interpreter
+and package consistency. Use archive verification and secret scanning from the
+original contract. Raw host-private logs and credentials stay outside.
+No host-before/after, dependency survey or new live fixture packet is required.
+
+Return RESULT=PASS|FAIL|PARTIAL|BLOCKED|STALE, TESTED_SOURCE_SHA, base, tree,
+gate outcomes, source mutation=no, live mutation=no, dependency changes=no,
+EVIDENCE_PACKET_REQUIRED=yes, GITHUB_EVIDENCE_ROOT=none,
+GITHUB_EVIDENCE_COMMIT=none, EVIDENCE_ARCHIVE_REQUIRED=yes,
+PRIVATE_ARCHIVE_ADDS_REQUIRED_EVIDENCE=yes, PRIVATE_ARCHIVE_UPLOAD_REQUIRED=yes,
+CENTRAL_REVIEW_ATTACHMENT_REQUIRED=yes, EVIDENCE_REQUIRED_ARTIFACTS,
+EVIDENCE_INCLUDED_ARTIFACTS, EVIDENCE_MISSING_ARTIFACTS and reasons,
+EVIDENCE_PRIVACY_CHECK, EVIDENCE_INTEGRITY_CHECK, EVIDENCE_ARCHIVE_STATUS,
+EVIDENCE_ARCHIVE_PATH, EVIDENCE_ARCHIVE_SHA256, EVIDENCE_ARCHIVE_BYTES,
+EVIDENCE_MANIFEST, canonical COMMAND_SHAPE_FRICTION ledger, and the required
+operator attachment action. Do not claim review-ready or deployment acceptance.

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import errno
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
+from mcp.server.mcpserver import Context
 
-from mcp_gh_server.gh_client import _request_policy
+from mcp_gh_server.gh_client import GhClient, _request_policy
 from mcp_gh_server.pr_review_thread_write_models import PullRequestReviewThreadResolutionResult
 from mcp_gh_server.request_governor import (
     WRITE_REQUEST,
@@ -16,7 +21,7 @@ from mcp_gh_server.request_governor import (
     GitHubRequestMetadata,
     GitHubRequestResult,
 )
-from mcp_gh_server.server import gh_get_pr_review_thread, gh_resolve_pr_review_thread
+from mcp_gh_server.server import AppContext, gh_get_pr_review_thread, gh_resolve_pr_review_thread
 from mcp_gh_server.settings import Settings
 from mcp_gh_server.write_contracts import WritePreconditionMismatch
 from tests.test_pr_review_thread import FakeGhClient, _comment, _context, _pr, _thread_graphql
@@ -323,3 +328,70 @@ async def test_truncated_body_cannot_supply_resolution_fingerprint() -> None:
     assert evidence.exact_head_evidence
     assert evidence.comments[0].body_truncated
     assert evidence.discussion_sha256 is None
+
+
+def _subprocess_response(payload: dict[str, Any]) -> SimpleNamespace:
+    return SimpleNamespace(
+        returncode=0,
+        communicate=AsyncMock(return_value=(json.dumps(payload).encode(), b"")),
+    )
+
+
+@pytest.mark.parametrize(
+    ("scenario", "write_completed", "readback_completed", "state_matches"),
+    [
+        ("mutation_launch", False, True, False),
+        ("confirmed_then_launch", True, False, None),
+        ("ambiguous_then_launch", None, False, None),
+    ],
+)
+async def test_launch_failure_preserves_resolution_outcome_through_real_client(
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+    write_completed: bool | None,
+    readback_completed: bool,
+    state_matches: bool | None,
+) -> None:
+    digest = await _adjudicated_digest()
+    preflight = _snapshot(_thread()) + _snapshot(_thread())
+    responses: list[Any] = [_subprocess_response(payload) for payload in preflight]
+    launch_error = OSError(errno.EMFILE, "private host detail")
+    if scenario == "mutation_launch":
+        responses.append(launch_error)
+        responses.extend(_subprocess_response(payload) for payload in [_pr()] + _snapshot(_thread()))
+    elif scenario == "confirmed_then_launch":
+        responses.append(_subprocess_response(json.loads(_mutation_result()["stdout"])))
+        responses.append(launch_error)
+    else:
+        responses.append(
+            SimpleNamespace(
+                returncode=1,
+                communicate=AsyncMock(return_value=(b"", b"connection reset")),
+            )
+        )
+        responses.append(launch_error)
+
+    launch = AsyncMock(side_effect=responses)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+    settings = Settings(allow_write_commands=True)
+    app = AppContext(client=GhClient(settings), settings=settings)
+    ctx = cast(
+        Context[AppContext], SimpleNamespace(request_context=SimpleNamespace(lifespan_context=app))
+    )
+
+    result = await gh_resolve_pr_review_thread("octo", "repo", 19, HEAD, THREAD, digest, ctx=ctx)
+
+    assert result.precondition_checked is True
+    assert result.write_completed is write_completed
+    assert result.readback_completed is readback_completed
+    assert result.state_matches_requested is state_matches
+    assert result.current_is_resolved is (False if readback_completed else None)
+    assert result.warning is not None
+    assert "private host detail" not in result.warning
+    assert launch.await_count == len(responses)
+    mutation_attempts = [
+        call
+        for call in launch.await_args_list
+        if any(arg.startswith("query=mutation ") for arg in call.args)
+    ]
+    assert len(mutation_attempts) == 1

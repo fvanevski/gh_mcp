@@ -164,7 +164,7 @@ Dynamic MCP schemas expose optional output schemas at the SDK type level. Tests 
 The contract is enforced by complementary tests:
 
 - `tests/test_release_gate_0_10_0.py` pins package/lock/runtime versions, exact 65/43/22 inventory, retired-tool absence, single canonical write registration, compatibility-path removal, default-off fine gates, current static authority, and current documentation;
-- `tests/test_tool_schema_snapshot.py` pins the complete current 64-tool schema surface and uses explicit output-schema narrowing for changed-test Pyrefly validation;
+- `tests/test_tool_schema_snapshot.py` pins the complete current 65-tool schema surface and uses explicit output-schema narrowing for changed-test Pyrefly validation;
 - `tests/test_write_surface_contract.py` pins all 22 public write facades and canonical module provenance;
 - `tests/test_write_schema_policy.py` independently pins all 22 public write names, audits bounded schemas and annotations, requires the content-commit fine-gate marker for both content writes, excludes generic executor/bypass fields, and pins exact-state/payload constraints;
 - `tests/test_git_content_write_schema.py` pins the shared exact outcome/reconciliation evidence, the exact `gh_patch_files` request/evidence shape, and the unchanged `gh_commit_files` public request shape;

@@ -42,7 +42,7 @@ Use the exact candidate SHA with the repository's declared runtime and pinned to
 ```bash
 gh --version
 uv sync --locked --dev
-uv run pytest tests/test_release_gate_0_10_0.py tests/test_pr_review_thread_resolution.py tests/test_pr_review_thread.py tests/test_graphql_request_policy.py tests/test_reviewer_client_isolation.py
+uv run pytest tests/test_release_gate_0_10_0.py tests/test_pr_review_thread_resolution.py tests/test_pr_review_thread.py tests/test_graphql_request_policy.py tests/test_reviewer_client_isolation.py tests/test_gh_client.py
 uv run ruff check .
 uv run ruff format --check .
 uv run --with-requirements requirements-typecheck.txt pyrefly check
@@ -54,7 +54,7 @@ Pass every changed Python test explicitly to Pyrefly as required by AGENTS.md.
 For issue #90, validate the changed tests in one invocation:
 
 ```bash
-uv run --with-requirements requirements-typecheck.txt pyrefly check tests/exercise_tools.py tests/test_graphql_request_policy.py tests/test_mcp_protocol.py tests/test_pr_review_thread_resolution.py tests/test_release_gate_0_9_0.py tests/test_release_gate_0_10_0.py tests/test_tool_return_models.py tests/test_tool_schema_snapshot.py tests/test_write_schema_policy.py tests/test_write_surface_contract.py tests/test_write_transport_metadata.py tests/test_write_wrappers.py
+uv run --with-requirements requirements-typecheck.txt pyrefly check tests/exercise_tools.py tests/test_gh_client.py tests/test_graphql_request_policy.py tests/test_mcp_protocol.py tests/test_pr_review_thread_resolution.py tests/test_release_gate_0_9_0.py tests/test_release_gate_0_10_0.py tests/test_tool_return_models.py tests/test_tool_schema_snapshot.py tests/test_write_schema_policy.py tests/test_write_surface_contract.py tests/test_write_transport_metadata.py tests/test_write_wrappers.py
 ```
 
 Require the full current schema, policy, protocol and write-state contracts, including the
@@ -87,7 +87,11 @@ annotations or authorization to overcome host interception.
 
 After an independently reviewed merge and authorized deployment, prove the actual loaded
 source/config and a fresh public MCP session report package/schema 0.10.0 and 65 tools.
-Exercise resolution via the intended public host route and independently read back the
-same disposable thread. Retain exact candidate/merged/deployed identities, request and
-thread evidence and actual validation results. A version response or mock success alone
-does not qualify the live mutation. No acceptance or release claim is made by this file.
+Exercise resolution via the intended public host route on a fresh, unresolved disposable
+conversation (prefer a reserved second thread on the same fixture PR). Obtain a new
+complete discussion fingerprint bound to the actual current base/head, independently
+adjudicate the fixture finding, attempt the mutation once and independently read back
+that exact conversation. An already-resolved no-op is not proof of a new live mutation.
+Retain exact candidate/merged/deployed identities, request and thread evidence and actual
+validation results. A version response or mock success alone does not qualify the live
+mutation. No acceptance or release claim is made by this file.
