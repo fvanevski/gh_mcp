@@ -58,8 +58,7 @@ class WorkflowDispatchRefAmbiguityError(OperationalRefusal):
         super().__init__(
             message,
             public_message=(
-                "Dispatch ref identifies both a branch and tag; use a name without that "
-                "collision."
+                "Dispatch ref identifies both a branch and tag; use a name without that collision."
             ),
         )
 

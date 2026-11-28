@@ -125,8 +125,7 @@ async def gh_create_branch_from_sha(
             raise OperationalRefusal(
                 f"Branch {name!r} already exists at {existing_sha}; no ref was modified",
                 public_message=(
-                    "Branch already exists at a different head; read the exact ref before "
-                    "retrying."
+                    "Branch already exists at a different head; read the exact ref before retrying."
                 ),
             ) from execution.error
         raise execution.error
