@@ -358,7 +358,8 @@ async def test_launch_failure_preserves_resolution_outcome_through_real_client(
     launch_error = OSError(errno.EMFILE, "private host detail")
     if scenario == "mutation_launch":
         responses.append(launch_error)
-        responses.extend(_subprocess_response(payload) for payload in [_pr()] + _snapshot(_thread()))
+        readback = [_pr(), *_snapshot(_thread())]
+        responses.extend(_subprocess_response(payload) for payload in readback)
     elif scenario == "confirmed_then_launch":
         responses.append(_subprocess_response(json.loads(_mutation_result()["stdout"])))
         responses.append(launch_error)
