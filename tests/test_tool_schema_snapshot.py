@@ -9,6 +9,10 @@ import pytest
 from mcp_gh_server.server import mcp
 
 EXPECTED_SURFACE: dict[str, tuple[set[str], set[str]]] = {
+    "gh_resolve_pr_review_thread": (
+        {"owner", "repo", "number", "expected_head_sha", "thread_id", "expected_discussion_sha256"},
+        {"owner", "repo", "number", "expected_head_sha", "thread_id", "expected_discussion_sha256"},
+    ),
     "gh_server_info": (set(), set()),
     "gh_info": (set(), set()),
     "gh_get_api_rate_status": (set(), set()),
@@ -401,6 +405,7 @@ READ_ONLY_TOOLS = {
 }
 
 DESTRUCTIVE_WRITE_TOOLS = {
+    "gh_resolve_pr_review_thread",
     "gh_merge_pr",
     "gh_commit_files",
     "gh_patch_files",
@@ -465,7 +470,7 @@ def _output_properties(tool: Any) -> dict[str, Any]:
 async def test_exact_tool_surface_snapshot() -> None:
     tools: dict[str, Any] = {tool.name: tool for tool in await mcp.list_tools()}
 
-    assert len(tools) == 64
+    assert len(tools) == 65
     assert set(tools) == set(EXPECTED_SURFACE)
     assert "gh_create_release" not in tools
     assert "gh_upsert_label" not in tools
@@ -733,6 +738,12 @@ async def test_exact_tool_surface_snapshot() -> None:
         "comments",
         "warning",
     } <= set(review_thread_output)
+
+    resolution_schema = tools["gh_resolve_pr_review_thread"].input_schema["properties"]
+    assert resolution_schema["expected_head_sha"]["pattern"] == r"^[0-9A-Fa-f]{40}$"
+    assert resolution_schema["thread_id"]["maxLength"] == 512
+    assert resolution_schema["expected_discussion_sha256"]["pattern"] == r"^[0-9a-f]{64}$"
+    assert "discussion_sha256" in review_thread_output
 
     merge_requirements_schema = tools["gh_get_merge_requirements"].input_schema["properties"]
     assert merge_requirements_schema["number"]["minimum"] == 1
