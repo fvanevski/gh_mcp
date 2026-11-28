@@ -81,6 +81,7 @@ async def resolve_pr_review_thread(
         raise WritePreconditionMismatch("Discussion changed or is incomplete; no write attempted")
     initial_thread = initial.thread
     assert initial_thread is not None
+    previous_is_resolved = initial_thread.is_resolved
 
     def result_from(
         current: PullRequestReviewThreadResult | None,
@@ -94,10 +95,13 @@ async def resolve_pr_review_thread(
             thread_id=thread_id,
             expected_head_sha=expected_head,
             expected_discussion_sha256=expected_discussion_sha256,
+            previous_base_sha=initial.base_sha,
+            current_base_sha=current.base_sha if current is not None else None,
             current_head_sha=current.current_head_sha if current is not None else None,
             current_discussion_sha256=current.discussion_sha256 if current is not None else None,
-            previous_is_resolved=initial_thread.is_resolved,
+            previous_is_resolved=previous_is_resolved,
             current_is_resolved=thread.is_resolved if thread is not None else None,
+            current_is_outdated=thread.is_outdated if thread is not None else None,
             head_matches_expected=(
                 current.current_head_sha == expected_head if current is not None else None
             ),
@@ -190,11 +194,18 @@ async def resolve_pr_review_thread(
             )
         return response
 
+    observed_readback: PullRequestReviewThreadResult | None = None
+
     async def readback() -> PullRequestReviewThreadResult:
         # A moved head is not proof of failure to mutate. Preserve the observed thread
         # state from the new snapshot but do not certify the caller's old adjudication.
+        nonlocal observed_readback
         _, head = _extract_pr_shas(await _get_pr_metadata(app, owner, repo, number))
-        return await read_snapshot(head)
+        snapshot = await read_snapshot(head)
+        observed_readback = snapshot
+        if snapshot.discussion_sha256 is None:
+            raise RuntimeError("Complete discussion readback is unavailable")
+        return snapshot
 
     def matches(snapshot: PullRequestReviewThreadResult) -> bool:
         return (
@@ -211,4 +222,7 @@ async def resolve_pr_review_thread(
         readback=readback,
         state_matches_requested=matches,
     )
-    return result_from(execution.readback_value, outcome=execution.outcome)
+    return result_from(
+        execution.readback_value if execution.readback_value is not None else observed_readback,
+        outcome=execution.outcome,
+    )

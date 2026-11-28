@@ -270,6 +270,7 @@ async def test_postwrite_movement_never_certifies_old_adjudication(change: str) 
     assert result.readback_completed is True
     assert result.state_matches_requested is False
     assert result.current_head_sha == head
+    assert result.current_base_sha == base
     assert result.current_is_resolved is (change != "unresolved")
     assert len(client.writes) == 1
 
@@ -285,6 +286,39 @@ async def test_completed_write_with_failed_readback_is_unverified() -> None:
     assert result.readback_completed is False
     assert result.state_matches_requested is None
     assert len(client.writes) == 1
+
+
+async def test_incomplete_discussion_readback_preserves_observed_state_without_certification() -> None:
+    digest = await _adjudicated_digest()
+    client = ResolutionClient(
+        _snapshot(_thread())
+        + _snapshot(_thread())
+        + [_pr()]
+        + _snapshot(_thread(resolved=True, total_count=2)),
+        response=_mutation_result(),
+    )
+    settings = Settings(
+        allow_write_commands=True, default_max_results=1, hard_max_results=1
+    )
+    result = await _resolve(client, digest, settings=settings)
+    assert result.write_completed is True
+    assert result.readback_completed is False
+    assert result.state_matches_requested is None
+    assert result.current_is_resolved is True
+    assert result.current_discussion_sha256 is None
+    assert len(client.writes) == 1
+
+
+async def test_duplicate_comment_ids_cannot_supply_resolution_fingerprint() -> None:
+    payload = _thread()
+    connection = payload["data"]["node"]["comments"]
+    connection["nodes"].append(_comment("PRRC_one", "Duplicate identity"))
+    connection["totalCount"] = 2
+    client = FakeGhClient(_snapshot(payload))
+    evidence = await gh_get_pr_review_thread(
+        "octo", "repo", 19, HEAD, THREAD, ctx=_context(client)
+    )
+    assert evidence.discussion_sha256 is None
 
 
 async def test_truncated_body_cannot_supply_resolution_fingerprint() -> None:

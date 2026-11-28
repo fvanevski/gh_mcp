@@ -204,6 +204,8 @@ thread; readback detects observed divergence and prevents certifying the prior
 adjudication. Do not automatically reopen or retry. The result separates transport
 completion from authoritative state and reports the observed resolver when available;
 it does not attribute an ambiguous write to the caller solely because the thread is
-now resolved. Re-read review state and separately evaluate any remaining merge policy.
+now resolved. Incomplete discussion readback preserves any exact observed thread state,
+but leaves authoritative completion unverified (`readback_completed=false`,
+`state_matches_requested=null`). Re-read review state and separately evaluate any remaining merge policy.
 
 GitHub reference: https://docs.github.com/en/graphql/reference/pulls#resolvereviewthread
