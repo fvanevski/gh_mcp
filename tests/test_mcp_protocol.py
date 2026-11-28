@@ -1395,7 +1395,9 @@ async def test_public_refusals_streamable_http(
     try:
         async with (
             app.router.lifespan_context(app),
-            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=base_url) as client,
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app), base_url=base_url
+            ) as client,
             streamable_http_client(f"{base_url}/mcp", http_client=client) as streams,
             ClientSession(*streams) as session,
         ):
