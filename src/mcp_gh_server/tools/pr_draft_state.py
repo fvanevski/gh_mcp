@@ -8,6 +8,7 @@ from typing import Annotated, Any
 from mcp.server.mcpserver import Context
 from pydantic import Field
 
+from ..operational_errors import RequestRejected
 from ..pr_draft_state_models import PullRequestDraftStateTransitionResult
 from ..request_governor import GitHubRequestResult
 from ..tooling import (
@@ -88,7 +89,7 @@ def _validate_transition(expected_is_draft: bool, new_is_draft: bool) -> None:
     """Reject a request that does not describe an actual draft-state transition."""
 
     if expected_is_draft == new_is_draft:
-        raise ValueError(
+        raise RequestRejected(
             "expected_is_draft and new_is_draft must describe an actual draft-state transition"
         )
 
@@ -135,7 +136,7 @@ async def gh_set_pr_draft_state(
 
     logger.info("MCP tool invocation reached server: tool=gh_set_pr_draft_state")
     if number < 1:
-        raise ValueError("pull request number must be positive")
+        raise RequestRejected("pull request number must be positive")
     app = app_from_context(ctx)
     require_write_enabled(app, owner, repo, action="pr_draft_state")
     _validate_transition(expected_is_draft, new_is_draft)

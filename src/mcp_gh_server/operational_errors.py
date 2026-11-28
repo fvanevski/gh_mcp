@@ -17,17 +17,33 @@ from .request_governor import GitHubRequestError
 from .write_contracts import WritePreconditionMismatch
 
 
-class WritePolicyDenied(RuntimeError):
-    """An expected policy denial with an explicitly authored public message."""
+class OperationalRefusal(RuntimeError):
+    """An expected operational refusal with a separately authored public message."""
 
     def __init__(self, message: str, *, public_message: str) -> None:
         super().__init__(message)
         self.public_message = public_message
 
 
+class WritePolicyDenied(OperationalRefusal):
+    """An expected denial of write or reviewer authorization."""
+
+
+class RequestRejected(ValueError):
+    """A deliberate request rejection, not an arbitrary tool-body ValueError.
+
+    The first argument is safe public guidance. Keep untrusted or sensitive
+    diagnostic detail in internal_message, never in public_message.
+    """
+
+    def __init__(self, public_message: str, *, internal_message: str | None = None) -> None:
+        super().__init__(public_message if internal_message is None else internal_message)
+        self.public_message = public_message
+
+
 def public_operational_message(error: BaseException | None) -> str | None:
     """Return safe guidance, never raw CLI output or arbitrary exception text."""
-    if isinstance(error, WritePolicyDenied):
+    if isinstance(error, (OperationalRefusal, RequestRejected)):
         return error.public_message
     if isinstance(error, WritePreconditionMismatch):
         return "GitHub state precondition failed; re-read authoritative state before retrying."

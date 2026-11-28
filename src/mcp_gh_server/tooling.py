@@ -20,7 +20,7 @@ from mcp_types import ToolAnnotations
 from . import __version__
 from .evidence import bound_text_evidence
 from .gh_client import GhClient
-from .operational_errors import OperationalMCPServer, WritePolicyDenied
+from .operational_errors import OperationalMCPServer, RequestRejected, WritePolicyDenied
 from .settings import Settings, get_settings
 
 READ_EXTERNAL = ToolAnnotations(
@@ -98,7 +98,9 @@ def configured_values(raw: str) -> set[str]:
 
 def validate_repository(owner: str, repo: str) -> None:
     if not OWNER_RE.fullmatch(owner) or not REPO_RE.fullmatch(repo) or repo in {".", ".."}:
-        raise ValueError("owner and repo must be canonical GitHub names without path separators")
+        raise RequestRejected(
+            "owner and repo must be canonical GitHub names without path separators",
+        )
 
 
 def _configured_repository_targets(raw: str, *, env_name: str) -> set[str]:
@@ -130,10 +132,10 @@ def _normalize_workflow_selector(workflow: int | str) -> str:
     """Normalize a positive workflow ID or preserve one exact configured workflow path."""
 
     if isinstance(workflow, bool):
-        raise ValueError("workflow selector must be a positive ID or exact workflow path")
+        raise RequestRejected("workflow selector must be a positive ID or exact workflow path")
     if isinstance(workflow, int):
         if workflow < 1:
-            raise ValueError("workflow selector must be a positive ID or exact workflow path")
+            raise RequestRejected("workflow selector must be a positive ID or exact workflow path")
         return str(workflow)
 
     value = workflow.strip()
@@ -143,11 +145,11 @@ def _normalize_workflow_selector(workflow: int | str) -> str:
         or len(value.encode()) > 1024
         or any(ord(character) < 32 or ord(character) == 127 for character in value)
     ):
-        raise ValueError("workflow selector must be a positive ID or exact workflow path")
+        raise RequestRejected("workflow selector must be a positive ID or exact workflow path")
     if value.isdecimal():
         workflow_id = int(value)
         if workflow_id < 1:
-            raise ValueError("workflow selector must be a positive ID or exact workflow path")
+            raise RequestRejected("workflow selector must be a positive ID or exact workflow path")
         return str(workflow_id)
     return value
 
@@ -404,7 +406,10 @@ def validate_repo_path(path: str) -> None:
         or any(part in {"", ".", ".."} for part in parts)
         or any(part.casefold() == ".git" for part in parts)
     ):
-        raise ValueError(f"invalid repository-relative file path: {path!r}")
+        raise RequestRejected(
+            "Invalid repository-relative file path.",
+            internal_message=f"invalid repository-relative file path: {path!r}",
+        )
 
 
 def validate_repo_directory_path(path: str) -> None:
@@ -415,7 +420,10 @@ def validate_repo_directory_path(path: str) -> None:
     try:
         validate_repo_path(path)
     except ValueError as exc:
-        raise ValueError(f"invalid repository-relative directory path: {path!r}") from exc
+        raise RequestRejected(
+            "Invalid repository-relative directory path.",
+            internal_message=f"invalid repository-relative directory path: {path!r}",
+        ) from exc
 
 
 def validate_branch(branch: str) -> None:
@@ -434,7 +442,7 @@ def validate_branch(branch: str) -> None:
         or "\\" in branch
         or invalid is not None
     ):
-        raise ValueError("branch is not a valid Git branch name")
+        raise RequestRejected("branch is not a valid Git branch name")
 
 
 async def api_json_write(

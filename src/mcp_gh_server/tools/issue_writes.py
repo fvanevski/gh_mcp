@@ -14,6 +14,7 @@ from ..issue_write_models import (
     LabelEditResult,
     MilestoneCreateResult,
 )
+from ..operational_errors import RequestRejected
 from ..request_governor import GitHubRequestResult
 from ..tooling import (
     AppContext,
@@ -214,7 +215,7 @@ async def gh_edit_issue(
     app = app_from_context(ctx)
     require_write_enabled(app, owner, repo, action="issue_edit")
     if milestone is not None and remove_milestone:
-        raise ValueError("milestone and remove_milestone are mutually exclusive")
+        raise RequestRejected("milestone and remove_milestone are mutually exclusive")
     if not any(
         (
             title is not None,
@@ -227,9 +228,9 @@ async def gh_edit_issue(
             remove_milestone,
         )
     ):
-        raise ValueError("at least one issue edit must be provided")
+        raise RequestRejected("at least one issue edit must be provided")
     if title == "":
-        raise ValueError("issue title cannot be empty")
+        raise RequestRejected("issue title cannot be empty")
 
     expected_assignees_add, expected_assignees_remove = await _resolve_assignee_groups(
         app.client,
@@ -363,7 +364,7 @@ async def gh_create_label(
     app = app_from_context(ctx)
     require_write_enabled(app, owner, repo, action="label_create")
     if not re.fullmatch(r"[0-9A-Fa-f]{6}", color):
-        raise ValueError("label color must be exactly six hexadecimal characters")
+        raise RequestRejected("label color must be exactly six hexadecimal characters")
 
     args = ["label", "create", name, "--repo", f"{owner}/{repo}", "--color", color]
     if description is not None:
@@ -420,11 +421,11 @@ async def gh_edit_label(
     app = app_from_context(ctx)
     require_write_enabled(app, owner, repo, action="label_edit")
     if new_name is None and color is None and description is None:
-        raise ValueError("at least one label edit must be provided")
+        raise RequestRejected("at least one label edit must be provided")
     if new_name == "":
-        raise ValueError("new label name cannot be empty")
+        raise RequestRejected("new label name cannot be empty")
     if color is not None and not re.fullmatch(r"[0-9A-Fa-f]{6}", color):
-        raise ValueError("label color must be exactly six hexadecimal characters")
+        raise RequestRejected("label color must be exactly six hexadecimal characters")
 
     args = ["label", "edit", name, "--repo", f"{owner}/{repo}"]
     if new_name is not None:
@@ -486,7 +487,7 @@ async def gh_create_milestone(
     app = app_from_context(ctx)
     require_write_enabled(app, owner, repo, action="milestone_create")
     if state not in {"open", "closed"}:
-        raise ValueError("milestone state must be open or closed")
+        raise RequestRejected("milestone state must be open or closed")
 
     payload: dict[str, Any] = {"title": title, "state": state}
     if description is not None:

@@ -9,6 +9,7 @@ from mcp.server.mcpserver import Context
 from pydantic import Field
 
 from ..git_write_models import BranchCreateFromSha
+from ..operational_errors import OperationalRefusal, RequestRejected
 from ..request_governor import GitHubRequestResult
 from ..tooling import (
     OBJECT_SHA_RE,
@@ -22,6 +23,7 @@ from ..tooling import (
 )
 from ..write_contracts import (
     WritePrecondition,
+    WritePreconditionMismatch,
     execute_write_readback,
     require_write_precondition,
     run_api_json_write_with_metadata,
@@ -43,7 +45,7 @@ async def gh_create_branch_from_sha(
     require_write_enabled(app, owner, repo, action="branch_create")
     validate_branch(name)
     if not OBJECT_SHA_RE.fullmatch(base_sha):
-        raise ValueError("base_sha must be a full 40-character Git object SHA")
+        raise RequestRejected("base_sha must be a full 40-character Git object SHA")
     expected = base_sha.casefold()
     ref = f"refs/heads/{name}"
     branch_path = quote(name, safe="/")
@@ -57,7 +59,7 @@ async def gh_create_branch_from_sha(
         )
         resolved_sha = commit.get("sha") if isinstance(commit, dict) else None
         if not isinstance(resolved_sha, str) or not OBJECT_SHA_RE.fullmatch(resolved_sha):
-            raise RuntimeError(
+            raise WritePreconditionMismatch(
                 "GitHub did not resolve base_sha to a full commit SHA; no branch was created"
             )
         return resolved_sha.casefold()
@@ -120,8 +122,12 @@ async def gh_create_branch_from_sha(
         and outcome.state_matches_requested is not True
     ):
         if existing_sha is not None and existing_sha != expected:
-            raise RuntimeError(
-                f"Branch {name!r} already exists at {existing_sha}; no ref was modified"
+            raise OperationalRefusal(
+                f"Branch {name!r} already exists at {existing_sha}; no ref was modified",
+                public_message=(
+                    "Branch already exists at a different head; read the exact ref before "
+                    "retrying."
+                ),
             ) from execution.error
         raise execution.error
 

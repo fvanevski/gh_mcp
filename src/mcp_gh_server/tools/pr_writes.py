@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from mcp.server.mcpserver import Context
 
+from ..operational_errors import RequestRejected
 from ..pr_write_models import (
     PullRequestCreate,
     PullRequestEdit,
@@ -236,11 +237,11 @@ async def gh_edit_pr(
             base is not None,
         )
     ):
-        raise ValueError("at least one pull request edit must be provided")
+        raise RequestRejected("at least one pull request edit must be provided")
     if title == "":
-        raise ValueError("pull request title cannot be empty")
+        raise RequestRejected("pull request title cannot be empty")
     if base == "":
-        raise ValueError("pull request base cannot be empty")
+        raise RequestRejected("pull request base cannot be empty")
 
     expected_assignees_add, expected_assignees_remove = await _resolve_assignee_groups(
         app.client,

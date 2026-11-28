@@ -13,6 +13,7 @@ from ..issue_state_models import (
     IssueStateReason,
     IssueStateTransitionResult,
 )
+from ..operational_errors import OperationalRefusal, RequestRejected
 from ..request_governor import GitHubRequestResult
 from ..tooling import (
     OWNER_RE,
@@ -50,8 +51,11 @@ def _parse_issue_state_snapshot(raw: object, *, expected_number: int) -> _IssueS
     if not isinstance(raw, dict):
         raise RuntimeError("GitHub returned a non-object issue state response")
     if "pull_request" in raw:
-        raise RuntimeError(
-            "gh_set_issue_state accepts issues only; the requested number identifies a pull request"
+        raise OperationalRefusal(
+            "gh_set_issue_state accepts issues only; the requested number identifies a pull request",
+            public_message=(
+                "gh_set_issue_state accepts issues only; the number identifies a pull request."
+            ),
         )
 
     number = raw.get("number")
@@ -120,15 +124,17 @@ def _validate_transition(
     """Reject non-transitions and reason/state combinations GitHub cannot represent."""
 
     if expected_state not in _VALID_STATES or new_state not in _VALID_STATES:
-        raise ValueError("expected_state and new_state must be 'open' or 'closed'")
+        raise RequestRejected("expected_state and new_state must be 'open' or 'closed'")
     if state_reason not in _VALID_REASONS:
-        raise ValueError("state_reason must be completed, not_planned, duplicate, or reopened")
+        raise RequestRejected("state_reason must be completed, not_planned, duplicate, or reopened")
     if expected_state == new_state:
-        raise ValueError("expected_state and new_state must describe an actual state transition")
+        raise RequestRejected(
+            "expected_state and new_state must describe an actual state transition",
+        )
     if new_state == "closed" and state_reason not in _CLOSED_REASONS:
-        raise ValueError("closing an issue requires completed, not_planned, or duplicate")
+        raise RequestRejected("closing an issue requires completed, not_planned, or duplicate")
     if new_state == "open" and state_reason != "reopened":
-        raise ValueError("reopening an issue requires state_reason='reopened'")
+        raise RequestRejected("reopening an issue requires state_reason='reopened'")
 
 
 async def gh_set_issue_state(
@@ -174,7 +180,7 @@ async def gh_set_issue_state(
 
     logger.info("MCP tool invocation reached server: tool=gh_set_issue_state")
     if number < 1:
-        raise ValueError("issue number must be positive")
+        raise RequestRejected("issue number must be positive")
     app = app_from_context(ctx)
     require_write_enabled(app, owner, repo, action="issue_state")
     _validate_transition(expected_state, new_state, state_reason)

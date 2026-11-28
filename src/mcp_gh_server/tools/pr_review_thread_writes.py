@@ -8,6 +8,7 @@ from typing import Any
 
 from mcp.server.mcpserver import Context
 
+from ..operational_errors import RequestRejected
 from ..pr_review_models import PullRequestReviewThreadResult
 from ..pr_review_thread_write_models import PullRequestReviewThreadResolutionResult
 from ..request_governor import GitHubRequestError, GitHubRequestResult
@@ -51,13 +52,13 @@ async def resolve_pr_review_thread(
     app = app_from_context(ctx)
     require_write_enabled(app, owner, repo, action="pr_review_thread_resolve")
     if isinstance(number, bool) or number < 1:
-        raise ValueError("number must be positive")
+        raise RequestRejected("number must be positive")
     if not OBJECT_SHA_RE.fullmatch(expected_head_sha):
-        raise ValueError("expected_head_sha must be a full Git object SHA")
+        raise RequestRejected("expected_head_sha must be a full Git object SHA")
     if not thread_id or len(thread_id) > 512 or "\x00" in thread_id:
-        raise ValueError("invalid opaque thread_id")
+        raise RequestRejected("invalid opaque thread_id")
     if not re.fullmatch(r"[0-9a-f]{64}", expected_discussion_sha256):
-        raise ValueError("expected_discussion_sha256 must be a lowercase SHA-256 digest")
+        raise RequestRejected("expected_discussion_sha256 must be a lowercase SHA-256 digest")
     expected_head = expected_head_sha.casefold()
     resource = f"Pull request {owner}/{repo}#{number} review conversation"
 

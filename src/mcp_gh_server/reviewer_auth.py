@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 from pydantic import SecretStr
 
 from .gh_client import GhClient
+from .operational_errors import RequestRejected, WritePolicyDenied
 from .request_governor import (
     READ_REQUEST,
     WRITE_REQUEST,
@@ -68,8 +69,11 @@ class ReviewerPrincipal:
             login = await _viewer_login(client)
             configured = self.settings.reviewer_login
             if configured is not None and login.casefold() != configured.casefold():
-                raise RuntimeError(
-                    "Configured reviewer login does not match the static reviewer token"
+                raise WritePolicyDenied(
+                    "Configured reviewer login does not match the static reviewer token",
+                    public_message=(
+                        "Configured reviewer login does not match the static reviewer token."
+                    ),
                 )
             return ReviewerIdentity(login=login, kind="static_token")
 
@@ -80,16 +84,20 @@ class ReviewerPrincipal:
         )
         configured_login = self.settings.reviewer_login
         if configured_login is None:
-            raise RuntimeError(
+            raise WritePolicyDenied(
                 "GitHub App reviewer configuration requires MCP_GH_REVIEWER_LOGIN "
-                "for read-only eligibility; write-side identity is independently verified"
+                "for read-only eligibility; write-side identity is independently verified",
+                public_message="Configure MCP_GH_REVIEWER_LOGIN for exact reviewer identity.",
             )
 
         token = await self._app_jwt(app_id)
         app = await self._app_request("GET", "app", token)
         returned_app_id = app.get("id")
         if returned_app_id != app_id:
-            raise RuntimeError("GitHub authenticated App identity does not match reviewer_app_id")
+            raise WritePolicyDenied(
+                "GitHub authenticated App identity does not match reviewer_app_id",
+                public_message="Authenticated GitHub App identity does not match reviewer_app_id.",
+            )
 
         installation = await self._app_request(
             "GET",
@@ -98,17 +106,22 @@ class ReviewerPrincipal:
         )
         returned_installation_id = installation.get("id")
         if returned_installation_id != installation_id:
-            raise RuntimeError(
-                "Configured reviewer installation is not the installation for the target repository"
+            raise WritePolicyDenied(
+                "Configured reviewer installation is not the installation for the target repository",
+                public_message="Reviewer installation does not match the target repository.",
             )
         permissions = installation.get("permissions")
         pull_requests = permissions.get("pull_requests") if isinstance(permissions, dict) else None
         if pull_requests != "write":
-            raise RuntimeError(
-                "Configured reviewer installation lacks pull_requests=write permission"
+            raise WritePolicyDenied(
+                "Configured reviewer installation lacks pull_requests=write permission",
+                public_message="Reviewer installation lacks pull_requests=write permission.",
             )
         if installation.get("suspended_at") is not None:
-            raise RuntimeError("Configured reviewer installation is suspended")
+            raise WritePolicyDenied(
+                "Configured reviewer installation is suspended",
+                public_message="Reviewer installation is suspended.",
+            )
 
         return ReviewerIdentity(login=configured_login, kind="github_app")
 
@@ -125,9 +138,12 @@ class ReviewerPrincipal:
             client = self._static_client()
             actual = await _viewer_login(client)
             if actual.casefold() != expected_login.casefold():
-                raise ValueError(
-                    f"authenticated reviewer login {actual!r} does not match "
-                    f"expected_reviewer_login {expected_login!r}; no review was attempted"
+                raise RequestRejected(
+                    "Authenticated reviewer identity mismatch; verify expected_reviewer_login.",
+                    internal_message=(
+                        f"authenticated reviewer login {actual!r} does not match "
+                        f"expected_reviewer_login {expected_login!r}; no review was attempted"
+                    ),
                 )
             return client
 
@@ -144,17 +160,24 @@ class ReviewerPrincipal:
             token,
         )
         if installation.get("id") != installation_id:
-            raise RuntimeError(
-                "Configured reviewer installation no longer matches the target repository"
+            raise WritePolicyDenied(
+                "Configured reviewer installation no longer matches the target repository",
+                public_message="Reviewer installation no longer matches the target repository.",
             )
         permissions = installation.get("permissions")
         pull_requests = permissions.get("pull_requests") if isinstance(permissions, dict) else None
         if pull_requests != "write":
-            raise RuntimeError(
-                "Configured reviewer installation no longer has pull_requests=write permission"
+            raise WritePolicyDenied(
+                "Configured reviewer installation no longer has pull_requests=write permission",
+                public_message=(
+                    "Reviewer installation no longer has pull_requests=write permission."
+                ),
             )
         if installation.get("suspended_at") is not None:
-            raise RuntimeError("Configured reviewer installation is suspended")
+            raise WritePolicyDenied(
+                "Configured reviewer installation is suspended",
+                public_message="Reviewer installation is suspended.",
+            )
 
         created = await self._app_request(
             "POST",
@@ -175,26 +198,38 @@ class ReviewerPrincipal:
         client = GhClient(settings=reviewer_settings, governor=self.governor)
         actual = await _viewer_login(client)
         if actual.casefold() != expected_login.casefold():
-            raise ValueError(
-                f"authenticated reviewer login {actual!r} does not match "
-                f"expected_reviewer_login {expected_login!r}; no review was attempted"
+            raise RequestRejected(
+                "Authenticated reviewer identity mismatch; verify expected_reviewer_login.",
+                internal_message=(
+                    f"authenticated reviewer login {actual!r} does not match "
+                    f"expected_reviewer_login {expected_login!r}; no review was attempted"
+                ),
             )
         return client
 
     def _static_client(self) -> GhClient:
         token = self.settings.reviewer_token
         if token is None:
-            raise RuntimeError("Static reviewer token is not configured")
+            raise WritePolicyDenied(
+                "Static reviewer token is not configured",
+                public_message="Static reviewer token is not configured.",
+            )
         reviewer_settings = self.settings.model_copy(update={"github_token": token})
         return GhClient(settings=reviewer_settings, governor=self.governor)
 
     async def _app_jwt(self, app_id: int) -> str:
         key_file = self.settings.reviewer_private_key_file
         if key_file is None:
-            raise RuntimeError("GitHub App reviewer private key file is not configured")
+            raise WritePolicyDenied(
+                "GitHub App reviewer private key file is not configured",
+                public_message="Reviewer GitHub App private key file is not configured.",
+            )
         if not Path(key_file).is_file():
             # Do not disclose deployment filesystem paths through a public tool error.
-            raise RuntimeError("Reviewer GitHub App private key file does not exist")
+            raise WritePolicyDenied(
+                "Reviewer GitHub App private key file does not exist",
+                public_message="Reviewer GitHub App private key file does not exist.",
+            )
 
         now = int(time())
         header = {"alg": "RS256", "typ": "JWT"}
@@ -218,8 +253,9 @@ class ReviewerPrincipal:
                 stderr=asyncio.subprocess.PIPE,
             )
         except OSError as exc:
-            raise RuntimeError(
-                "Reviewer GitHub App authentication requires the openssl executable"
+            raise WritePolicyDenied(
+                "Reviewer GitHub App authentication requires the openssl executable",
+                public_message="Reviewer GitHub App authentication requires openssl.",
             ) from exc
 
         try:
@@ -230,12 +266,18 @@ class ReviewerPrincipal:
         except TimeoutError as exc:
             process.kill()
             await process.wait()
-            raise RuntimeError("Reviewer GitHub App JWT signing timed out") from exc
+            raise WritePolicyDenied(
+                "Reviewer GitHub App JWT signing timed out",
+                public_message="Reviewer GitHub App JWT signing timed out.",
+            ) from exc
 
         if process.returncode != 0 or not stdout:
             # OpenSSL diagnostics can contain local filesystem details. Keep the
             # public failure bounded to the operation instead of reflecting stderr.
-            raise RuntimeError("Unable to sign reviewer GitHub App JWT")
+            raise WritePolicyDenied(
+                "Unable to sign reviewer GitHub App JWT",
+                public_message="Unable to sign reviewer GitHub App JWT.",
+            )
 
         return (
             signing_input.decode("ascii")
