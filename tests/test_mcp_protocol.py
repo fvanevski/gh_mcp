@@ -561,6 +561,7 @@ async def test_stdio_write_denial_does_not_elicit_or_lock_session() -> None:
         )
         assert not isinstance(result, InputRequiredResult)
         assert result.is_error is True
+        assert "MCP_GH_ALLOW_WRITE_COMMANDS" in _first_text(result)
         tools_after_failure = await session.list_tools()
         assert len(tools_after_failure.tools) == 65
 
