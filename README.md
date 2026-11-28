@@ -4,7 +4,8 @@ A Python MCP server for the ``gh`` CLI. It uses the official MCP Python SDK 2.x,
 runs `gh` asynchronously without a terminal, and returns structured results from
 direct JSON output or a post-write readback.
 
-Version 0.9.0 exposes 64 public MCP tools: 43 read-only and 21 write.
+Version 0.10.0 exposes 65 public MCP tools: 43 read-only and 22 write.
+Issue #90 adds guarded review-conversation resolution for independently verified findings.
 The 0.9.0 release splits the former generic `gh_submit_pr_review` into three
 action-specific formal pull-request review writes — `gh_approve_pr`,
 `gh_request_pr_changes`, and `gh_comment_pr_review` — and adds the read-only
@@ -53,7 +54,8 @@ remain available under `docs/` but do not define the current runtime inventory.
 - `gh_get_pr_review_thread`: resolve one exact opaque thread ID from that aggregate workflow,
   prove repository/PR ownership at the expected PR head, and return bounded ordered comments
   with provenance plus independent connection/body completeness metadata and complete-body
-  SHA-256 digests.
+  SHA-256 digests. A complete nonempty discussion also carries a revision-bound
+  `discussion_sha256` for guarded resolution.
 - `gh_get_pr_review_eligibility`: read-only exact-head preflight reporting the PR author,
   ordinary GitHub identity, configured reviewer identity, and whether an independent
   APPROVED review or ordinary COMMENTED review is currently eligible.
@@ -121,6 +123,10 @@ remain available under `docs/` but do not define the current runtime inventory.
 - `gh_edit_pr`: edit an existing pull request (write, disabled by default).
 - `gh_set_pr_draft_state`: change PR draft state only for the expected exact head and
   expected current draft state, with authoritative readback (write, disabled by default).
+- `gh_resolve_pr_review_thread`: resolve one independently adjudicated conversation using
+  its exact head, opaque thread ID and complete discussion fingerprint; ordinary write
+  policy, ownership, viewer permission and authoritative readback apply. No automatic
+  retries, approval, merge, deletion or reopening.
 - `gh_approve_pr`: submit exactly one formal APPROVED review for an exact PR head through
   the server-configured independent reviewer principal, verifying exact head and
   authenticated reviewer login before the POST (additive write, disabled by default).
@@ -145,13 +151,14 @@ the sole public primitives for their mutation classes, while label callers choos
 explicit `gh_create_label` or `gh_edit_label` semantics. Do not restore retired tools
 or reinterpret historical 0.7.x inventory records as current runtime authority.
 
-## 0.9.0 architecture and evidence contract
+## 0.10.0 architecture and evidence contract
 
 `src/mcp_gh_server/server.py` is the composition root; public read implementations live
-in cohesive domain modules under `src/mcp_gh_server/tools/`, while the 21 public writes
+in cohesive domain modules under `src/mcp_gh_server/tools/`, while the 22 public writes
 are registered exactly once from `src/mcp_gh_server/current_write_tool_schema.py`. That
 facade keeps the non-review writes and delegates the three formal review writes to
-`src/mcp_gh_server/pr_review_tool_schema.py`. `gh_commit_files` and `gh_patch_files`
+`src/mcp_gh_server/pr_review_tool_schema.py` and conversation resolution to
+`src/mcp_gh_server/pr_review_thread_write_schema.py`. `gh_commit_files` and `gh_patch_files`
 share `src/mcp_gh_server/content_commit_service.py` as the sole materialized-content
 object/CAS/readback state machine. GitHub request execution is centralized through the
 shared `GitHubRequestGovernor` rather than duplicated in individual tools.
@@ -173,10 +180,10 @@ The conservative read surface includes exact-state evidence such as
 identity, policy, or bounded-source completeness cannot be established. See the
 focused documents under `docs/` for each contract.
 
-0.9.0 intentionally does not expose arbitrary public `gh <args...>`, arbitrary public
+0.10.0 intentionally does not expose arbitrary public `gh <args...>`, arbitrary public
 `gh api`, a generic shell/subprocess MCP tool, administrator bypasses, automatic
 mutation replay, artifact/log deletion, or branch-protection/ruleset mutation. See
-`docs/release_gate_0_9_0.md` for the current release acceptance mapping.
+`docs/release_gate_0_10_0.md` for the current release acceptance mapping.
 
 ## Install
 
@@ -253,7 +260,7 @@ the same command/args and place the entry under `mcpServers`.
 
 ### ChatGPT plan and gateway limitations
 
-The action surface is version `0.9.0`, but availability in ChatGPT depends on the
+The action surface is version `0.10.0`, but availability in ChatGPT depends on the
 account plan and integration surface:
 
 - OpenAI currently limits full custom MCP apps, including write/modify actions,
@@ -336,7 +343,7 @@ MCP tool invocation reached server: tool=gh_get_pr
 ```
 
 After deploying the current release, delete and reinstall the Plus custom plugin and
-verify `gh_server_info` reports both versions as 0.9.0. An immediate namespace-disabled
+verify `gh_server_info` reports both versions as 0.10.0. An immediate namespace-disabled
 response with no `gh_get_pr` marker still proves rejection occurred in the host before
 the revised server operation. It does not indicate GitHub authentication, repository,
 PR, or readback failure and must not be retried as though a GitHub write partially ran.
@@ -659,7 +666,7 @@ Pyrefly is the sole Python static type-check authority for CI/review and release
 historical developer use but is not a validation substitute.
 
 ```bash
-uv run pytest tests/test_release_gate_0_9_0.py
+uv run pytest tests/test_release_gate_0_10_0.py
 uv run ruff check .
 uv run ruff format --check .
 uv run --with-requirements requirements-typecheck.txt pyrefly check
@@ -671,14 +678,14 @@ For PR review, changed Python tests must also be passed explicitly to the change
 `pyrefly check <paths...>` invocation even though the no-argument project scope excludes the
 historical test corpus.
 
-The 0.9.0 release passes only when package/server/tool-schema/lock versions, the exact
-64/43/21 executable inventory, schema snapshots, canonical registration invariants,
+The 0.10.0 release passes only when package/server/tool-schema/lock versions, the exact
+65/43/22 executable inventory, schema snapshots, canonical registration invariants,
 compatibility-path absence, focused negative/fail-closed regressions, static checks,
 and the full test suite agree on the same exact candidate SHA. Any source change
 invalidates affected validation and requires rerunning it.
 
-Historical 0.7.0, 0.7.1, 0.8.0, and 0.8.1 release mappings remain under `docs/`; current
-release authority is `docs/release_gate_0_9_0.md` and `tests/test_release_gate_0_9_0.py`.
+Historical 0.7.0, 0.7.1, 0.8.0, 0.8.1, and 0.9.0 release mappings remain under `docs/`; current
+release authority is `docs/release_gate_0_10_0.md` and `tests/test_release_gate_0_10_0.py`.
 
 ## Known boundaries
 

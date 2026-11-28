@@ -176,3 +176,36 @@ GitHub references:
 
 - https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation
 - https://docs.github.com/en/rest/pulls/reviews
+
+## Guarded conversation resolution (0.10.0)
+
+After inspecting every comment and independently adjudicating the finding at the current
+exact head, take `discussion_sha256` from `gh_get_pr_review_thread`. The fingerprint is
+available only for a complete, nonempty discussion with all returned comment bodies
+untruncated and unique comment IDs. It is server-generated and includes the base/head,
+thread identity/anchor and ordered comment identities, provenance and complete-body
+digests. Resolution state and viewer permission are deliberately excluded so the same
+fingerprint can be verified after resolution. A new or edited comment, changed anchor,
+base or head invalidates the prior fingerprint. If the discussion exceeds configured
+bounds, stop; do not treat partial evidence as permission to resolve.
+
+Call `gh_resolve_pr_review_thread(owner, repo, number, expected_head_sha, thread_id,
+expected_discussion_sha256)` only after that adjudication. The tool uses ordinary
+repository write policy and the ordinary principal, checks the exact discussion and
+`viewerCanResolve`, repeats preflight, and executes a fixed GitHub
+`resolveReviewThread` mutation at most once. Opaque thread IDs use raw `-f` fields,
+including for writes. A distinct already-resolved result is a no-op, not a new write.
+Outdated status is not proof of remediation. No comments are deleted, and no formal
+review, merge, reopening, or Codex request is performed.
+
+GitHub does not expose an atomic expected-head or discussion compare-and-swap for this
+mutation. A concurrent change between the final read and mutation can still resolve a
+thread; readback detects observed divergence and prevents certifying the prior
+adjudication. Do not automatically reopen or retry. The result separates transport
+completion from authoritative state and reports the observed resolver when available;
+it does not attribute an ambiguous write to the caller solely because the thread is
+now resolved. Incomplete discussion readback preserves any exact observed thread state,
+but leaves authoritative completion unverified (`readback_completed=false`,
+`state_matches_requested=null`). Re-read review state and separately evaluate any remaining merge policy.
+
+GitHub reference: https://docs.github.com/en/graphql/reference/pulls#resolvereviewthread

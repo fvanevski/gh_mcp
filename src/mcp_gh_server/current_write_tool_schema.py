@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 
 from .patch_write_schema import PATCH_WRITE_METADATA, gh_patch_files
+from .pr_review_thread_write_schema import RESOLVE_THREAD_METADATA, gh_resolve_pr_review_thread
 from .pr_review_tool_schema import (
     PR_REVIEW_WRITE_METADATA,
     PR_REVIEW_WRITE_TOOLS,
@@ -65,6 +66,7 @@ _NON_REVIEW_WRITE_TOOLS: tuple[PublicWriteTool, ...] = (
 PUBLIC_WRITE_TOOLS: tuple[PublicWriteTool, ...] = (
     *_NON_REVIEW_WRITE_TOOLS,
     *PR_REVIEW_WRITE_TOOLS,
+    gh_resolve_pr_review_thread,
 )
 
 WRITE_TOOL_METADATA: dict[str, WriteToolMetadata] = {
@@ -74,6 +76,7 @@ WRITE_TOOL_METADATA: dict[str, WriteToolMetadata] = {
 }
 WRITE_TOOL_METADATA["gh_patch_files"] = PATCH_WRITE_METADATA
 WRITE_TOOL_METADATA.update(PR_REVIEW_WRITE_METADATA)
+WRITE_TOOL_METADATA["gh_resolve_pr_review_thread"] = RESOLVE_THREAD_METADATA
 
 __all__ = [
     "PUBLIC_WRITE_TOOLS",
@@ -96,6 +99,7 @@ __all__ = [
     "gh_merge_pr",
     "gh_patch_files",
     "gh_request_pr_changes",
+    "gh_resolve_pr_review_thread",
     "gh_run_workflow_exact",
     "gh_set_issue_state",
     "gh_set_pr_draft_state",

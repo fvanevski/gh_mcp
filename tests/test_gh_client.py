@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 import os
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
 from mcp_gh_server.gh_client import GhClient
+from mcp_gh_server.request_governor import GitHubRequestError
 from mcp_gh_server.settings import Settings
 
 
@@ -283,3 +286,41 @@ async def test_stream_text_rejects_non_api_use_of_allow_escape_sequences(
             on_chunk=lambda _: None,
             allow_escape_sequences=True,
         )
+
+
+@pytest.mark.parametrize("route", ["read", "write", "stream"])
+@pytest.mark.parametrize("error_number", [errno.ENOENT, errno.EACCES, errno.EMFILE])
+async def test_subprocess_launch_failure_is_typed_and_not_retried(
+    monkeypatch: pytest.MonkeyPatch, route: str, error_number: int
+) -> None:
+    launch = AsyncMock(side_effect=OSError(error_number, "private host detail"))
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+    client = GhClient(Settings())
+
+    with pytest.raises(GitHubRequestError, match="Could not launch gh subprocess") as raised:
+        if route == "read":
+            await client.run("api", "user")
+        elif route == "write":
+            await client.run("api", "repos/octo/repo/issues", "-X", "POST")
+        else:
+            await client.stream_text("api", "user", on_chunk=lambda _: None)
+
+    assert raised.value.ambiguous is False
+    assert raised.value.retryable is False
+    assert raised.value.rate_limited is False
+    assert raised.value.status_code is None
+    assert "private host detail" not in str(raised.value)
+    assert f"errno={error_number}" in str(raised.value)
+    assert launch.await_count == 1
+
+
+async def test_subprocess_launch_cancellation_is_not_normalized(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launch = AsyncMock(side_effect=asyncio.CancelledError())
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+
+    with pytest.raises(asyncio.CancelledError):
+        await GhClient(Settings()).run("api", "user")
+
+    assert launch.await_count == 1

@@ -57,6 +57,8 @@ class PullRequestReviewThreadDetail(BaseModel):
     is_resolved: bool
     is_outdated: bool
     comment_count: int = Field(ge=0)
+    viewer_can_resolve: bool | None = None
+    resolved_by: str | None = None
 
 
 class PullRequestReviewThreadComment(BaseModel):
@@ -103,6 +105,7 @@ class PullRequestReviewThreadResult(BaseModel):
     thread: PullRequestReviewThreadDetail | None = None
     comments_evidence: PaginationEvidence | None = None
     comments: list[PullRequestReviewThreadComment] = Field(default_factory=list)
+    discussion_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     warning: str | None = None
 
 

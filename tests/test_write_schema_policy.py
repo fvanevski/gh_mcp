@@ -23,6 +23,7 @@ PUBLIC_WRITE_TOOLS = frozenset(
         "gh_create_pr",
         "gh_edit_pr",
         "gh_set_pr_draft_state",
+        "gh_resolve_pr_review_thread",
         "gh_approve_pr",
         "gh_request_pr_changes",
         "gh_comment_pr_review",
@@ -177,7 +178,7 @@ async def test_exact_public_write_surface_is_independent_and_complete() -> None:
     }
     assert actual_writes == PUBLIC_WRITE_TOOLS
     assert set(WRITE_TOOL_METADATA) == PUBLIC_WRITE_TOOLS
-    assert len(PUBLIC_WRITE_TOOLS) == 21
+    assert len(PUBLIC_WRITE_TOOLS) == 22
     assert "gh_run_workflow" not in tools
     assert "gh_create_release" not in tools
     assert "gh_upsert_label" not in tools
@@ -322,6 +323,7 @@ async def test_exact_sha_ref_and_workflow_preconditions_are_host_visible() -> No
     tools = await _tools()
     sha_fields = {
         "gh_set_pr_draft_state": "expected_head_sha",
+        "gh_resolve_pr_review_thread": "expected_head_sha",
         "gh_approve_pr": "expected_head_sha",
         "gh_request_pr_changes": "expected_head_sha",
         "gh_comment_pr_review": "expected_head_sha",

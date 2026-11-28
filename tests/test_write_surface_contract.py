@@ -34,6 +34,7 @@ from mcp_gh_server.server import (
     gh_merge_pr,
     gh_patch_files,
     gh_request_pr_changes,
+    gh_resolve_pr_review_thread,
     gh_run_workflow_exact,
     gh_set_issue_state,
     gh_set_pr_draft_state,
@@ -106,9 +107,10 @@ def test_all_public_writes_are_bound_to_active_schema_modules() -> None:
         gh_create_branch_from_sha: "mcp_gh_server.write_tool_schema",
         gh_approve_pr: "mcp_gh_server.pr_review_tool_schema",
         gh_request_pr_changes: "mcp_gh_server.pr_review_tool_schema",
+        gh_resolve_pr_review_thread: "mcp_gh_server.pr_review_thread_write_schema",
         gh_comment_pr_review: "mcp_gh_server.pr_review_tool_schema",
     }
-    assert len(expected) == 21
+    assert len(expected) == 22
     for function, module in expected.items():
         assert function.__module__ == module
 

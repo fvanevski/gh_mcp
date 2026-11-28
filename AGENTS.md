@@ -38,7 +38,7 @@ Integration tests skip when `GITHUB_TOKEN` is absent; all other tests run offlin
 | `src/mcp_gh_server/server.py` | Composition root — registers every public write exactly once and imports self-registered reads |
 | `src/mcp_gh_server/tooling.py` | Shared helpers: annotations, write gates, repository validation, evidence |
 | `src/mcp_gh_server/tools/` | Read-only tools plus canonical write implementations by domain |
-| `src/mcp_gh_server/current_write_tool_schema.py` | Canonical current 0.9.0 public write inventory — 18 non-review writes plus 3 action-specific formal-review writes |
+| `src/mcp_gh_server/current_write_tool_schema.py` | Canonical current 0.10.0 public write inventory — 18 non-review writes, 3 formal-review writes and 1 conversation-resolution write |
 | `src/mcp_gh_server/patch_write_schema.py` | Focused host-facing facade for `gh_patch_files` |
 | `src/mcp_gh_server/pr_review_tool_schema.py` | Dedicated action-specific formal-review facade for approve/request-changes/comment-review |
 | `src/mcp_gh_server/write_tool_schema.py` | Internal facade source for the established non-review writes; not the complete current public-inventory authority |
@@ -49,17 +49,18 @@ Integration tests skip when `GITHUB_TOKEN` is absent; all other tests run offlin
 | `src/mcp_gh_server/patch_models.py` | Pydantic request/result models for exact-context patch writes |
 | `src/mcp_gh_server/settings.py` | Runtime config, loaded once via cached `get_settings()` |
 | `src/mcp_gh_server/serialization.py` | JSON-safe serialization helpers |
-| `tests/test_release_gate_0_9_0.py` | Current package/schema/inventory/registration release gate |
+| `tests/test_release_gate_0_10_0.py` | Current package/schema/inventory/registration release gate |
 | `tests/test_patch_files.py` | Exact-context patch semantics, failure ordering, one-commit/CAS, and ambiguity regressions |
 | `tests/test_write_wrappers.py` | Broad regression coverage for write and adjacent read tools |
 | `tests/test_mcp_protocol.py` | Protocol-level registration/schema/annotation contract tests |
 | `tests/test_integration.py` | Live-GitHub integration tests requiring `GITHUB_TOKEN` |
 
 Key invariant: `current_write_tool_schema.py` owns the current host-facing public write
-inventory, composing 18 non-review writes with the 3 dedicated formal-review writes.
+inventory, composing 18 non-review writes with the 3 dedicated formal-review writes and
+one conversation-resolution write.
 `gh_patch_files` is explicitly supplied by `patch_write_schema.py`; the other established
 non-review facades remain sourced from `write_tool_schema.py`. `server.py` is the sole MCP
-registration path for all 21 current public write names. `gh_submit_pr_review` is retired
+registration path for all 22 current public write names. `gh_submit_pr_review` is retired
 from the current inventory and must not be restored merely because its internal historical
 wrapper remains available to legacy code/tests.
 
@@ -148,6 +149,10 @@ For issue #75 / version 0.9.0 review workflows, require `server_version` and
 6. Use `gh_get_pr_review_state` for compact exact-head review/request/thread state. When one
    returned thread needs discussion context, pass only that opaque thread ID to
    `gh_get_pr_review_thread` with explicit comment/body bounds; do not broaden the aggregate.
+   At version 0.10.0, after independently verifying the complete discussion against current
+   source and required evidence, pass its exact `discussion_sha256`, head and thread ID to
+   `gh_resolve_pr_review_thread`. Require authoritative readback; resolution is not approval.
+   Never resolve by outdated status alone or automatically retry ambiguous writes.
 7. Use `gh_get_pr_review_eligibility` as the exact-head preflight for formal review.
 8. Use `gh_approve_pr` for an independent APPROVED review, `gh_request_pr_changes` for
    CHANGES_REQUESTED, or `gh_comment_pr_review` for the ordinary-principal COMMENTED
@@ -164,7 +169,7 @@ strategy.
 gh --version
 
 # Current release gate and focused contracts
-uv run pytest tests/test_release_gate_0_9_0.py
+uv run pytest tests/test_release_gate_0_10_0.py
 
 # Full validation suite
 uv run ruff check .
@@ -198,8 +203,9 @@ MCP_GH_TRANSPORT=streamable-http uv run mcp-gh
 - Integration tests live in `tests/test_integration.py` and skip without `GITHUB_TOKEN`.
 - Never commit `.env` files. `.env.example` is the canonical template.
 - Historical `tests/test_release_gate_0_7_0.py`, `tests/test_release_gate_0_7_1.py`, and
-  `tests/test_release_gate_0_8_1.py` preserve documentary release history; current executable
-  authority belongs to `tests/test_release_gate_0_9_0.py`.
+  `tests/test_release_gate_0_8_1.py`, and `tests/test_release_gate_0_9_0.py` preserve
+  documentary release history; current executable
+  authority belongs to `tests/test_release_gate_0_10_0.py`.
 - Never relax an exact-state assertion, negative/fail-closed regression, schema bound,
   fine gate, or no-blind-retry invariant merely to make the suite green.
 - Do not add static-analysis suppressions or baselines merely to avoid typing a changed test;
@@ -230,12 +236,12 @@ to bypass a failed gate.
 
 ## Release authority
 
-Version 0.9.0 release authority is `docs/release_gate_0_9_0.md` plus
-`tests/test_release_gate_0_9_0.py`. Required closure evidence must belong to one exact
+Version 0.10.0 release authority is `docs/release_gate_0_10_0.md` plus
+`tests/test_release_gate_0_10_0.py`. Required closure evidence must belong to one exact
 candidate SHA and includes package/server/tool-schema/lock agreement,
-exact 64/43/21 tool inventory, schema snapshots, canonical single-registration proof,
+exact 65/43/22 tool inventory, schema snapshots, canonical single-registration proof,
 compatibility-path absence, focused write/readback and fail-closed tests, Ruff, format,
-Pyrefly, full pytest, and the representative live replay required by the current 0.9.0 gate.
+Pyrefly, full pytest, and the representative live replay required by the current 0.10.0 gate.
 
 Host interception during live replay is classified separately from server fine-gate
 rejection, GitHub failure/ambiguity, and completed authoritative readback. Do not weaken
@@ -255,7 +261,7 @@ truthful metadata or safety contracts solely to move an action past host interce
   naming layer.
 - Result serialization converts `Decimal` → string, `bytes` → `base64:` prefix,
   infinities → string, and datetimes → ISO 8601.
-- Detailed current contracts live under `docs/`, especially `docs/release_gate_0_9_0.md`,
+- Detailed current contracts live under `docs/`, especially `docs/release_gate_0_10_0.md`,
   `docs/search-read-contract.md`, `docs/repository-tree-read-contract.md`,
   `docs/write-schema-contract.md`, `docs/gh_patch_files.md`, `docs/pr-review-evidence-contract.md`,
   and the focused Git/ref/workflow/release documents.

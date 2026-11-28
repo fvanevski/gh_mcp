@@ -16,6 +16,7 @@ from mcp_gh_server.request_governor import (
     GitHubRequestKind,
 )
 from mcp_gh_server.settings import Settings
+from mcp_gh_server.tools.pr_review_thread_writes import _RESOLVE_THREAD_MUTATION
 from mcp_gh_server.tools.pr_reviews import _REVIEW_THREADS_QUERY
 
 _QUERY = "query PullRequestReviewState { viewer { login } }"
@@ -131,9 +132,17 @@ async def test_exact_pr_review_query_transport_failure_uses_safe_read_retry_sema
     assert raised.value.ambiguous is False
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        _graphql_args(_MUTATION),
+        ("api", "graphql", "-f", f"query={_RESOLVE_THREAD_MUTATION}", "-f", "threadId=PRRT_test"),
+    ],
+)
 async def test_graphql_mutation_transport_failure_remains_nonretryable_and_ambiguous(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    args: tuple[str, ...],
 ) -> None:
     _fake_failing_gh(tmp_path)
     counter = tmp_path / "mutation-attempts"
@@ -149,7 +158,7 @@ async def test_graphql_mutation_transport_failure_remains_nonretryable_and_ambig
     )
 
     with pytest.raises(GitHubRequestError) as raised:
-        await client.run(*_graphql_args(_MUTATION))
+        await client.run(*args)
 
     assert counter.read_text() == "1"
     assert raised.value.retryable is True

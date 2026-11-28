@@ -1,8 +1,8 @@
 # Public write-schema and host-legibility contract
 
-Version 0.9.0 exposes 21 public GitHub write tools (64 total public MCP tools: 43 read-only and 21 write) through one canonical current host-facing registry. This document defines their schema, metadata, registration, authorization, and ambiguity invariants. It does not weaken execution, exact-state, mutation-attempt, or readback requirements.
+Version 0.10.0 exposes 22 public GitHub write tools (65 total public MCP tools: 43 read-only and 22 write) through one canonical current host-facing registry. This document defines their schema, metadata, registration, authorization, and ambiguity invariants. It does not weaken execution, exact-state, mutation-attempt, or readback requirements.
 
-Historical 0.7.0, 0.7.1, 0.8.0, and 0.8.1 inventories remain recorded by their release documents. The current 0.9.0 runtime authority is defined by `docs/release_gate_0_9_0.md` and `tests/test_release_gate_0_9_0.py`.
+Historical 0.7.0, 0.7.1, 0.8.0, 0.8.1, and 0.9.0 inventories remain recorded by their release documents. The current 0.10.0 runtime authority is defined by `docs/release_gate_0_10_0.md` and `tests/test_release_gate_0_10_0.py`.
 
 ## Composition boundary
 
@@ -10,7 +10,8 @@ Historical 0.7.0, 0.7.1, 0.8.0, and 0.8.1 inventories remain recorded by their r
 
 - the established non-review writes are sourced from `src/mcp_gh_server/write_tool_schema.py`;
 - `gh_patch_files` is sourced explicitly from `src/mcp_gh_server/patch_write_schema.py`; and
-- the three action-specific formal-review writes are sourced from `src/mcp_gh_server/pr_review_tool_schema.py`.
+- the three action-specific formal-review writes are sourced from `src/mcp_gh_server/pr_review_tool_schema.py`; and
+- conversation resolution is sourced from `src/mcp_gh_server/pr_review_thread_write_schema.py`.
 
 The focused facades own:
 
@@ -29,6 +30,7 @@ Canonical domain implementations include:
 - stable-ID comment creation in `tools/issues.py`;
 - pull-request writes in `tools/pr_writes.py`;
 - action-specific formal review writes (`gh_approve_pr`, `gh_request_pr_changes`, `gh_comment_pr_review`) in `tools/pr_review_writes.py`;
+- exact-discussion conversation resolution in `tools/pr_review_thread_writes.py`;
 - exact issue-state and PR-draft transitions in their focused modules;
 - repository creation in `tools/repository_create.py`;
 - exact Git/reference writes in `tools/git_writes.py` and `tools/issue_branch_writes.py`;
@@ -78,7 +80,7 @@ A tool governed by a separate operation fine gate names that fine gate in its ho
 
 Annotations remain semantic rather than host-policy workarounds:
 
-- all 21 writes have `readOnlyHint=false`;
+- all 22 writes have `readOnlyHint=false`;
 - additive writes have `destructiveHint=false`;
 - state-changing/destructive writes, including both repository-content writes, have `destructiveHint=true`;
 - writes do not claim idempotence; and
@@ -161,14 +163,14 @@ Dynamic MCP schemas expose optional output schemas at the SDK type level. Tests 
 
 The contract is enforced by complementary tests:
 
-- `tests/test_release_gate_0_9_0.py` pins package/lock/runtime versions, exact 64/43/21 inventory, retired-tool absence, single canonical write registration, compatibility-path removal, default-off fine gates, current static authority, and current documentation;
-- `tests/test_tool_schema_snapshot.py` pins the complete current 64-tool schema surface and uses explicit output-schema narrowing for changed-test Pyrefly validation;
-- `tests/test_write_surface_contract.py` pins all 21 public write facades and canonical module provenance;
-- `tests/test_write_schema_policy.py` independently pins all 21 public write names, audits bounded schemas and annotations, requires the content-commit fine-gate marker for both content writes, excludes generic executor/bypass fields, and pins exact-state/payload constraints;
+- `tests/test_release_gate_0_10_0.py` pins package/lock/runtime versions, exact 65/43/22 inventory, retired-tool absence, single canonical write registration, compatibility-path removal, default-off fine gates, current static authority, and current documentation;
+- `tests/test_tool_schema_snapshot.py` pins the complete current 65-tool schema surface and uses explicit output-schema narrowing for changed-test Pyrefly validation;
+- `tests/test_write_surface_contract.py` pins all 22 public write facades and canonical module provenance;
+- `tests/test_write_schema_policy.py` independently pins all 22 public write names, audits bounded schemas and annotations, requires the content-commit fine-gate marker for both content writes, excludes generic executor/bypass fields, and pins exact-state/payload constraints;
 - `tests/test_git_content_write_schema.py` pins the shared exact outcome/reconciliation evidence, the exact `gh_patch_files` request/evidence shape, and the unchanged `gh_commit_files` public request shape;
 - `tests/test_patch_files.py` pins unique and multiline replacement, complete-line deletion, original-snapshot resolution, missing/non-unique/overlap rejection, stale and mid-validation head rejection, mode preservation, unsupported target rejection, multi-file one-commit/one-CAS semantics, and ambiguous-CAS reconciliation without replay;
 - `tests/test_write_target_policy.py` pins exact high-risk target gates and zero-call target mismatches;
 - domain migration tests pin canonical direct tri-state outcomes and no-blind-retry behavior; and
-- `tests/test_write_transport_metadata.py` pins structured ambiguity authority, rejection of bare-`RuntimeError` text inference, and the current 64/43/21 documentation inventory.
+- `tests/test_write_transport_metadata.py` pins structured ambiguity authority, rejection of bare-`RuntimeError` text inference, and the current 65/43/22 documentation inventory.
 
 A new public write or material schema/annotation change must update the independent policy set, release inventory, protocol inventory, documentation authority, and relevant schema snapshots intentionally. Green tests are not authority to weaken this contract.
