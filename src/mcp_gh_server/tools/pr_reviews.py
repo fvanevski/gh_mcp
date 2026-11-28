@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Annotated, Any, cast
 
 from mcp.server.mcpserver import Context
@@ -76,6 +78,10 @@ query PullRequestReviewThreadDetail(
     ... on PullRequestReviewThread {
       id
       isResolved
+      viewerCanResolve
+      resolvedBy {
+        login
+      }
       isOutdated
       path
       line
@@ -477,6 +483,14 @@ def _review_thread_detail_from_payload(
     if not isinstance(comment_count, int) or isinstance(comment_count, bool) or comment_count < 0:
         raise RuntimeError("GitHub returned a review thread with invalid comment count")
 
+    viewer_can_resolve = payload.get("viewerCanResolve")
+    if viewer_can_resolve is not None and not isinstance(viewer_can_resolve, bool):
+        raise RuntimeError("GitHub returned malformed review-thread permission")
+    resolver = payload.get("resolvedBy")
+    resolved_by = resolver.get("login") if isinstance(resolver, dict) else None
+    if resolver is not None and (not isinstance(resolved_by, str) or not resolved_by):
+        raise RuntimeError("GitHub returned malformed review-thread resolver")
+
     return PullRequestReviewThreadDetail(
         id=thread_id,
         path=path,
@@ -485,7 +499,41 @@ def _review_thread_detail_from_payload(
         is_resolved=is_resolved,
         is_outdated=is_outdated,
         comment_count=comment_count,
+        viewer_can_resolve=viewer_can_resolve,
+        resolved_by=resolved_by,
     )
+
+
+def _discussion_sha256(
+    base_sha: str,
+    head_sha: str,
+    thread: PullRequestReviewThreadDetail,
+    comments: list[PullRequestReviewThreadComment],
+    evidence: PaginationEvidence,
+) -> str | None:
+    """Fingerprint only a fully visible, nonempty discussion at the exact revision."""
+
+    if (
+        evidence.truncated
+        or evidence.has_more
+        or not comments
+        or len(comments) != thread.comment_count
+        or len({comment.id for comment in comments}) != len(comments)
+        or any(comment.body_truncated for comment in comments)
+    ):
+        return None
+    payload = {
+        "version": 1,
+        "base_sha": base_sha.casefold(),
+        "head_sha": head_sha.casefold(),
+        "thread": thread.model_dump(exclude={"is_resolved", "viewer_can_resolve", "resolved_by"}),
+        "comments": [
+            comment.model_dump(exclude={"body", "body_warning", "body_bytes_returned"})
+            for comment in comments
+        ],
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 async def _read_review_thread_detail(
@@ -937,6 +985,9 @@ async def gh_get_pr_review_thread(
         thread=thread,
         comments_evidence=comments_evidence,
         comments=comments,
+        discussion_sha256=_discussion_sha256(
+            initial_base, initial_head, thread, comments, comments_evidence
+        ),
         warning=comments_evidence.warning,
     )
 
