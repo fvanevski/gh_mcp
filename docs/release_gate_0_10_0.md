@@ -51,8 +51,15 @@ git diff --check
 ```
 
 Pass every changed Python test explicitly to Pyrefly as required by AGENTS.md.
-Require the full current schema, policy, protocol and write-state contracts, not just the
-new focused tests. Record actual exit codes, test counts and skips; no fabricated evidence.
+For issue #90, validate the changed tests in one invocation:
+
+```bash
+uv run --with-requirements requirements-typecheck.txt pyrefly check tests/exercise_tools.py tests/test_graphql_request_policy.py tests/test_mcp_protocol.py tests/test_pr_review_thread_resolution.py tests/test_release_gate_0_9_0.py tests/test_release_gate_0_10_0.py tests/test_tool_return_models.py tests/test_tool_schema_snapshot.py tests/test_write_schema_policy.py tests/test_write_surface_contract.py tests/test_write_transport_metadata.py tests/test_write_wrappers.py
+```
+
+Require the full current schema, policy, protocol and write-state contracts, including the
+stdio resolution exercise with an isolated ordinary credential and mutation counter, not
+just the new focused tests. Record actual exit codes, test counts and skips; no fabricated evidence.
 
 ## Disposable live exercise
 

@@ -1107,3 +1107,124 @@ async def test_streamable_http_formal_review_then_merge_without_nested_input(
             assert len((await session.list_tools()).tools) == 65
     finally:
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_stdio_review_thread_resolution_executes_once_through_mcp(tmp_path: Path) -> None:
+    state_path = tmp_path / "resolution-count"
+    fake_gh = tmp_path / "gh"
+    fake_gh.write_text(
+        r"""#!/usr/bin/env python3
+import json, os, pathlib, sys
+
+args = sys.argv[1:]
+state = pathlib.Path(__STATE__)
+assert os.environ["GH_TOKEN"] == "ghp_ordinary_fixture"
+assert sys.stdin.read() == ""
+if args[:2] == ["api", "repos/octo/repo/pulls/19"]:
+    print(json.dumps({"base": {"sha": "a" * 40}, "head": {"sha": "b" * 40}}))
+elif args[:2] == ["api", "graphql"]:
+    query = next(arg for arg in args if arg.startswith("query="))[6:]
+    field = "threadId=PRRT_fixture"
+    assert args[args.index(field) - 1] == "-f"
+    count = int(state.read_text()) if state.exists() else 0
+    if query.startswith("mutation ") and "resolveReviewThread" in query:
+        state.write_text(str(count + 1))
+        print(json.dumps({"data": {"resolveReviewThread": {
+            "thread": {"id": "PRRT_fixture", "isResolved": True}
+        }}}))
+    elif query.startswith("query ") and "PullRequestReviewThreadDetail" in query:
+        print(json.dumps({"data": {"node": {
+            "__typename": "PullRequestReviewThread",
+            "id": "PRRT_fixture", "isResolved": count > 0, "isOutdated": True,
+            "viewerCanResolve": count == 0,
+            "resolvedBy": {"login": "owner"} if count else None,
+            "path": "src/example.py", "line": None, "originalLine": 1,
+            "repository": {"nameWithOwner": "octo/repo"}, "pullRequest": {"number": 19},
+            "comments": {"totalCount": 1, "pageInfo": {"hasNextPage": False}, "nodes": [{
+                "id": "PRRC_fixture", "fullDatabaseId": "123",
+                "author": {"login": "reviewer"}, "authorAssociation": "COLLABORATOR",
+                "createdAt": "2026-08-31T20:00:00Z", "updatedAt": "2026-08-31T20:00:00Z",
+                "url": "https://github.com/octo/repo/pull/19#discussion_r123",
+                "body": "Corrected finding", "replyTo": None
+            }]}
+        }}}))
+    else:
+        raise SystemExit(2)
+else:
+    raise SystemExit(2)
+""".replace("__STATE__", repr(str(state_path)))
+    )
+    fake_gh.chmod(0o700)
+    project = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env.update(
+        {
+            "PATH": f"{tmp_path}:{env['PATH']}",
+            "GITHUB_TOKEN": "ghp_ordinary_fixture",
+            "MCP_GH_REVIEWER_TOKEN": "ghp_independent_fixture",
+            "MCP_GH_REVIEWER_LOGIN": "reviewer",
+            "MCP_GH_REVIEWER_APP_ID": "",
+            "MCP_GH_REVIEWER_INSTALLATION_ID": "",
+            "MCP_GH_REVIEWER_PRIVATE_KEY_FILE": "",
+            "MCP_GH_ALLOW_WRITE_COMMANDS": "true",
+            "MCP_GH_ALLOWED_REPOSITORIES": "octo/repo",
+            "MCP_GH_TRANSPORT": "stdio",
+            "MCP_GH_ENV_FILE": str(project / ".env.example"),
+        }
+    )
+    server = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "mcp_gh_server"],
+        cwd=project,
+        env=env,
+    )
+    target = {
+        "owner": "octo",
+        "repo": "repo",
+        "number": 19,
+        "expected_head_sha": "b" * 40,
+        "thread_id": "PRRT_fixture",
+    }
+
+    async with (
+        stdio_client(server) as (read_stream, write_stream),
+        ClientSession(read_stream, write_stream) as session,
+    ):
+        await session.initialize()
+        detail = await session.call_tool("gh_get_pr_review_thread", target)
+        assert detail.is_error is False
+        assert detail.structured_content is not None
+        digest = detail.structured_content["discussion_sha256"]
+        assert isinstance(digest, str) and len(digest) == 64
+
+        stale = await session.call_tool(
+            "gh_resolve_pr_review_thread",
+            {**target, "expected_discussion_sha256": "f" * 64},
+            allow_input_required=True,
+        )
+        assert not isinstance(stale, InputRequiredResult)
+        assert stale.is_error is True
+        assert not state_path.exists()
+
+        args = {**target, "expected_discussion_sha256": digest}
+        result = await session.call_tool(
+            "gh_resolve_pr_review_thread", args, allow_input_required=True
+        )
+        assert not isinstance(result, InputRequiredResult)
+        assert result.is_error is False
+        assert result.structured_content is not None
+        assert result.structured_content["write_completed"] is True
+        assert result.structured_content["state_matches_requested"] is True
+        assert result.structured_content["resolved_by"] == "owner"
+        assert state_path.read_text() == "1"
+
+        replay = await session.call_tool(
+            "gh_resolve_pr_review_thread", args, allow_input_required=True
+        )
+        assert not isinstance(replay, InputRequiredResult)
+        assert replay.is_error is False
+        assert replay.structured_content is not None
+        assert replay.structured_content["already_resolved"] is True
+        assert replay.structured_content["write_completed"] is False
+        assert state_path.read_text() == "1"

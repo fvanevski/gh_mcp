@@ -288,7 +288,7 @@ async def test_completed_write_with_failed_readback_is_unverified() -> None:
     assert len(client.writes) == 1
 
 
-async def test_incomplete_discussion_readback_preserves_observed_state_without_certification() -> None:
+async def test_incomplete_readback_preserves_observed_state_without_certification() -> None:
     digest = await _adjudicated_digest()
     client = ResolutionClient(
         _snapshot(_thread())
@@ -297,9 +297,7 @@ async def test_incomplete_discussion_readback_preserves_observed_state_without_c
         + _snapshot(_thread(resolved=True, total_count=2)),
         response=_mutation_result(),
     )
-    settings = Settings(
-        allow_write_commands=True, default_max_results=1, hard_max_results=1
-    )
+    settings = Settings(allow_write_commands=True, default_max_results=1, hard_max_results=1)
     result = await _resolve(client, digest, settings=settings)
     assert result.write_completed is True
     assert result.readback_completed is False
