@@ -10,6 +10,7 @@ from pydantic import Field
 from ..content_commit_service import commit_materialized_files, prepare_content_commit_base
 from ..git_write_models import CommitFilesResult
 from ..models import CommitFile
+from ..operational_errors import RequestRejected
 from ..tooling import (
     OBJECT_SHA_RE,
     AppContext,
@@ -23,33 +24,48 @@ from ..tooling import (
 
 def _validate_commit_message(commit_message: str) -> None:
     if not commit_message.strip():
-        raise ValueError("commit_message must not be empty")
+        raise RequestRejected("commit_message must not be empty")
     if len(commit_message.encode()) > 65_536:
-        raise ValueError("commit_message exceeds 65536 UTF-8 bytes")
+        raise RequestRejected("commit_message exceeds 65536 UTF-8 bytes")
 
 
 def _validate_materialized_files(app: AppContext, files: list[CommitFile]) -> None:
     if not files:
-        raise ValueError("files must contain at least one file")
+        raise RequestRejected("files must contain at least one file")
     if len(files) > app.settings.max_commit_files:
-        raise ValueError(f"files exceeds MCP_GH_MAX_COMMIT_FILES={app.settings.max_commit_files}")
+        raise RequestRejected(
+            "Request exceeds MCP_GH_MAX_COMMIT_FILES.",
+            internal_message=(
+                f"files exceeds MCP_GH_MAX_COMMIT_FILES={app.settings.max_commit_files}"
+            ),
+        )
 
     total_bytes = 0
     paths: set[str] = set()
     for file in files:
         validate_repo_path(file.path)
         if file.path in paths:
-            raise ValueError(f"duplicate file path: {file.path!r}")
+            raise RequestRejected(
+                "Duplicate file paths are not allowed.",
+                internal_message=f"duplicate file path: {file.path!r}",
+            )
         paths.add(file.path)
         size = len(file.content.encode())
         if size > app.settings.max_file_bytes:
-            raise ValueError(
-                f"file {file.path!r} exceeds MCP_GH_MAX_FILE_BYTES={app.settings.max_file_bytes}"
+            raise RequestRejected(
+                "Request exceeds MCP_GH_MAX_FILE_BYTES.",
+                internal_message=(
+                    f"file {file.path!r} exceeds "
+                    f"MCP_GH_MAX_FILE_BYTES={app.settings.max_file_bytes}"
+                ),
             )
         total_bytes += size
     if total_bytes > app.settings.max_commit_bytes:
-        raise ValueError(
-            f"file contents exceed MCP_GH_MAX_COMMIT_BYTES={app.settings.max_commit_bytes}"
+        raise RequestRejected(
+            "Request exceeds MCP_GH_MAX_COMMIT_BYTES.",
+            internal_message=(
+                f"file contents exceed MCP_GH_MAX_COMMIT_BYTES={app.settings.max_commit_bytes}"
+            ),
         )
 
 
@@ -70,7 +86,7 @@ async def gh_commit_files(
     require_write_enabled(app, owner, repo, action="content_commit")
     validate_branch(branch)
     if not OBJECT_SHA_RE.fullmatch(expected_head_sha):
-        raise ValueError("expected_head_sha must be a full 40-character Git object SHA")
+        raise RequestRejected("expected_head_sha must be a full 40-character Git object SHA")
     _validate_commit_message(commit_message)
     _validate_materialized_files(app, files)
 

@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from mcp.server.mcpserver import Context
 from pydantic import Field
 
+from ..operational_errors import OperationalRefusal, RequestRejected
 from ..request_governor import GitHubRequestError, GitHubRequestResult
 from ..tooling import (
     OBJECT_SHA_RE,
@@ -23,6 +24,7 @@ from ..workflow_dispatch_models import WorkflowDispatchExactResult
 from ..workflow_selector import WORKFLOW_PATH_RE
 from ..write_contracts import (
     WritePrecondition,
+    WritePreconditionMismatch,
     combine_warnings,
     execute_write_readback,
     require_write_precondition,
@@ -36,16 +38,42 @@ MAX_WORKFLOW_INPUT_CHARACTERS = 65_535
 _GITHUB_FILTERED_RUNS_MAX = 1_000
 
 
-class WorkflowDispatchDuplicateError(RuntimeError):
+class WorkflowDispatchDuplicateError(OperationalRefusal):
     """A nonterminal guarded workflow dispatch exists for the exact workflow/head/event."""
 
+    def __init__(self, message: str) -> None:
+        super().__init__(
+            message,
+            public_message=(
+                "Matching nonterminal workflow dispatch exists; inspect runs before another "
+                "dispatch."
+            ),
+        )
 
-class WorkflowDispatchRefAmbiguityError(RuntimeError):
+
+class WorkflowDispatchRefAmbiguityError(OperationalRefusal):
     """A short dispatch name identifies both a branch and tag, so dispatch is unsafe."""
 
+    def __init__(self, message: str) -> None:
+        super().__init__(
+            message,
+            public_message=(
+                "Dispatch ref identifies both a branch and tag; use a name without that collision."
+            ),
+        )
 
-class WorkflowDispatchUncertainError(RuntimeError):
+
+class WorkflowDispatchUncertainError(OperationalRefusal):
     """A prior local dispatch cannot yet be proven absent or safely retried."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(
+            message,
+            public_message=(
+                "Workflow dispatch history or prior outcome is uncertain; do not retry "
+                "automatically."
+            ),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,20 +116,25 @@ def _validate_workflow_inputs(inputs: dict[str, str] | None) -> dict[str, str]:
     if inputs is None:
         return {}
     if not isinstance(inputs, dict):
-        raise ValueError("workflow inputs must be an object mapping string keys to string values")
+        raise RequestRejected(
+            "workflow inputs must be an object mapping string keys to string values",
+        )
     if len(inputs) > MAX_WORKFLOW_INPUTS:
-        raise ValueError(f"workflow inputs must contain at most {MAX_WORKFLOW_INPUTS} entries")
+        raise RequestRejected(
+            "Workflow inputs exceed the 25-entry limit.",
+            internal_message=f"workflow inputs must contain at most {MAX_WORKFLOW_INPUTS} entries",
+        )
 
     normalized: dict[str, str] = {}
     aggregate_characters = 0
     for key, value in inputs.items():
         if not isinstance(key, str) or not key:
-            raise ValueError("workflow input keys must be non-empty strings")
+            raise RequestRejected("workflow input keys must be non-empty strings")
         if not isinstance(value, str):
-            raise ValueError("workflow input values must be strings")
+            raise RequestRejected("workflow input values must be strings")
         aggregate_characters += len(key) + len(value)
         if aggregate_characters > MAX_WORKFLOW_INPUT_CHARACTERS:
-            raise ValueError(
+            raise RequestRejected(
                 "workflow inputs exceed the 65,535 aggregate key/value character limit"
             )
         normalized[key] = value
@@ -119,7 +152,7 @@ def _counterpart_ref(ref: str) -> str:
 
     namespace, separator, name = ref.partition("/")
     if not separator or namespace not in {"heads", "tags"} or not name:
-        raise ValueError("ref must be one exact heads/<branch> or tags/<tag> path")
+        raise RequestRejected("ref must be one exact heads/<branch> or tags/<tag> path")
     counterpart = "tags" if namespace == "heads" else "heads"
     return f"{counterpart}/{name}"
 
@@ -135,12 +168,12 @@ async def _read_exact_ref_commit_sha(
 
     result = await gh_get_ref(owner, repo, ref, ctx=ctx)
     if not result.found:
-        raise RuntimeError(f"exact workflow dispatch ref refs/{ref} does not exist")
+        raise WritePreconditionMismatch(f"exact workflow dispatch ref refs/{ref} does not exist")
     if result.object_type == "commit" and result.object_sha is not None:
         return result.object_sha.casefold()
     if result.object_type == "tag" and result.peeled_commit_sha is not None:
         return result.peeled_commit_sha.casefold()
-    raise RuntimeError(
+    raise WritePreconditionMismatch(
         f"exact workflow dispatch ref refs/{ref} does not resolve authoritatively to a commit"
     )
 
@@ -265,7 +298,7 @@ async def _require_active_workflow_identity(
         "GET",
     )
     if not isinstance(raw, dict):
-        raise RuntimeError(
+        raise WritePreconditionMismatch(
             "GitHub returned non-object workflow metadata immediately before dispatch; "
             "no write was attempted"
         )
@@ -274,17 +307,17 @@ async def _require_active_workflow_identity(
     actual_path = raw.get("path")
     state = raw.get("state")
     if actual_id != workflow_id:
-        raise RuntimeError(
+        raise WritePreconditionMismatch(
             f"workflow identity mismatch: expected workflow ID {workflow_id}, got {actual_id!r}; "
             "no write was attempted"
         )
     if actual_path != expected_workflow_path:
-        raise RuntimeError(
+        raise WritePreconditionMismatch(
             f"workflow identity mismatch: expected exact path {expected_workflow_path!r}, "
             f"got {actual_path!r}; no write was attempted"
         )
     if state != "active":
-        raise RuntimeError(
+        raise WritePreconditionMismatch(
             f"workflow {workflow_id} at {expected_workflow_path!r} is not active "
             f"(state {state!r}); no write was attempted"
         )
@@ -548,17 +581,17 @@ async def gh_run_workflow_exact(
 
     logger.info("MCP tool invocation reached server: tool=gh_run_workflow_exact")
     if isinstance(workflow_id, bool) or not isinstance(workflow_id, int) or workflow_id < 1:
-        raise ValueError("workflow_id must be a positive integer")
+        raise RequestRejected("workflow_id must be a positive integer")
     if (
         not isinstance(expected_workflow_path, str)
         or len(expected_workflow_path.encode()) > 1024
         or not WORKFLOW_PATH_RE.fullmatch(expected_workflow_path)
     ):
-        raise ValueError(
+        raise RequestRejected(
             "expected_workflow_path must be one exact canonical .github/workflows/*.yml path"
         )
     if not OBJECT_SHA_RE.fullmatch(expected_ref_sha):
-        raise ValueError("expected_ref_sha must be exactly 40 hexadecimal characters")
+        raise RequestRejected("expected_ref_sha must be exactly 40 hexadecimal characters")
 
     app = app_from_context(ctx)
     require_write_enabled(
@@ -573,7 +606,7 @@ async def gh_run_workflow_exact(
     normalized_expected_sha = expected_ref_sha.casefold()
     dispatch_ref = ref.split("/", 1)[1] if "/" in ref else ""
     if not dispatch_ref:
-        raise ValueError("ref must be one exact heads/<branch> or tags/<tag> path")
+        raise RequestRejected("ref must be one exact heads/<branch> or tags/<tag> path")
 
     resolved_ref_sha = normalized_expected_sha
     dispatch_receipt: _WorkflowDispatchReceipt | None = None

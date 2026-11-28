@@ -20,6 +20,7 @@ from mcp_types import ToolAnnotations
 from . import __version__
 from .evidence import bound_text_evidence
 from .gh_client import GhClient
+from .operational_errors import OperationalMCPServer, RequestRejected, WritePolicyDenied
 from .settings import Settings, get_settings
 
 READ_EXTERNAL = ToolAnnotations(
@@ -72,7 +73,7 @@ async def app_lifespan(server: MCPServer) -> AsyncIterator[AppContext]:
         pass  # No persistent resources to clean up
 
 
-mcp = MCPServer(
+mcp = OperationalMCPServer(
     "GitHub CLI",
     instructions=(
         "Interact with GitHub via the ``gh`` CLI. Prefer catalog tools before "
@@ -97,7 +98,9 @@ def configured_values(raw: str) -> set[str]:
 
 def validate_repository(owner: str, repo: str) -> None:
     if not OWNER_RE.fullmatch(owner) or not REPO_RE.fullmatch(repo) or repo in {".", ".."}:
-        raise ValueError("owner and repo must be canonical GitHub names without path separators")
+        raise RequestRejected(
+            "owner and repo must be canonical GitHub names without path separators",
+        )
 
 
 def _configured_repository_targets(raw: str, *, env_name: str) -> set[str]:
@@ -109,12 +112,18 @@ def _configured_repository_targets(raw: str, *, env_name: str) -> set[str]:
         if not value:
             continue
         if value.count("/") != 1:
-            raise RuntimeError(f"{env_name} contains invalid repository target {value!r}")
+            raise WritePolicyDenied(
+                f"{env_name} contains invalid repository target {value!r}",
+                public_message=f"Invalid repository target configuration: {env_name}",
+            )
         owner, repo = value.split("/", 1)
         try:
             validate_repository(owner, repo)
         except ValueError as exc:
-            raise RuntimeError(f"{env_name} contains invalid repository target {value!r}") from exc
+            raise WritePolicyDenied(
+                f"{env_name} contains invalid repository target {value!r}",
+                public_message=f"Invalid repository target configuration: {env_name}",
+            ) from exc
         targets.add(f"{owner}/{repo}".casefold())
     return targets
 
@@ -123,10 +132,10 @@ def _normalize_workflow_selector(workflow: int | str) -> str:
     """Normalize a positive workflow ID or preserve one exact configured workflow path."""
 
     if isinstance(workflow, bool):
-        raise ValueError("workflow selector must be a positive ID or exact workflow path")
+        raise RequestRejected("workflow selector must be a positive ID or exact workflow path")
     if isinstance(workflow, int):
         if workflow < 1:
-            raise ValueError("workflow selector must be a positive ID or exact workflow path")
+            raise RequestRejected("workflow selector must be a positive ID or exact workflow path")
         return str(workflow)
 
     value = workflow.strip()
@@ -136,11 +145,11 @@ def _normalize_workflow_selector(workflow: int | str) -> str:
         or len(value.encode()) > 1024
         or any(ord(character) < 32 or ord(character) == 127 for character in value)
     ):
-        raise ValueError("workflow selector must be a positive ID or exact workflow path")
+        raise RequestRejected("workflow selector must be a positive ID or exact workflow path")
     if value.isdecimal():
         workflow_id = int(value)
         if workflow_id < 1:
-            raise ValueError("workflow selector must be a positive ID or exact workflow path")
+            raise RequestRejected("workflow selector must be a positive ID or exact workflow path")
         return str(workflow_id)
     return value
 
@@ -155,13 +164,19 @@ def _configured_workflow_targets(raw: str, *, env_name: str) -> set[tuple[str, s
             continue
         repository, separator, workflow = value.partition("@")
         if not separator or repository.count("/") != 1:
-            raise RuntimeError(f"{env_name} contains invalid workflow target {value!r}")
+            raise WritePolicyDenied(
+                f"{env_name} contains invalid workflow target {value!r}",
+                public_message=f"Invalid workflow target configuration: {env_name}",
+            )
         owner, repo = repository.split("/", 1)
         try:
             validate_repository(owner, repo)
             selector = _normalize_workflow_selector(workflow)
         except ValueError as exc:
-            raise RuntimeError(f"{env_name} contains invalid workflow target {value!r}") from exc
+            raise WritePolicyDenied(
+                f"{env_name} contains invalid workflow target {value!r}",
+                public_message=f"Invalid workflow target configuration: {env_name}",
+            ) from exc
         targets.add((f"{owner}/{repo}".casefold(), selector))
     return targets
 
@@ -175,9 +190,13 @@ def require_repo_creation_target(app: AppContext, owner: str, repo: str) -> None
         env_name="MCP_GH_ALLOWED_REPO_CREATION_TARGETS",
     )
     if target not in allowed:
-        raise RuntimeError(
+        raise WritePolicyDenied(
             f"GitHub repository creation is not allowed for prospective repository {owner}/{repo}; "
-            "configure MCP_GH_ALLOWED_REPO_CREATION_TARGETS"
+            "configure MCP_GH_ALLOWED_REPO_CREATION_TARGETS",
+            public_message=(
+                "GitHub repository creation is not allowed for the requested target; "
+                "configure MCP_GH_ALLOWED_REPO_CREATION_TARGETS"
+            ),
         )
 
 
@@ -207,9 +226,13 @@ def require_workflow_dispatch_target(
     )
     if not any((repository, selector) in allowed for selector in selectors):
         joined = " or ".join(f"{owner}/{repo}@{selector}" for selector in selectors)
-        raise RuntimeError(
+        raise WritePolicyDenied(
             f"GitHub workflow dispatch is not allowed for {joined}; "
-            "configure MCP_GH_ALLOWED_WORKFLOW_DISPATCH_TARGETS"
+            "configure MCP_GH_ALLOWED_WORKFLOW_DISPATCH_TARGETS",
+            public_message=(
+                "GitHub workflow dispatch is not allowed for the requested target; "
+                "configure MCP_GH_ALLOWED_WORKFLOW_DISPATCH_TARGETS"
+            ),
         )
 
 
@@ -233,13 +256,19 @@ def require_write_enabled(
     if (allowed_repositories or allowed_owners) and (
         target not in allowed_repositories and owner.casefold() not in allowed_owners
     ):
-        raise RuntimeError(f"GitHub writes are not allowed for repository {owner}/{repo}")
+        raise WritePolicyDenied(
+            f"GitHub writes are not allowed for repository {owner}/{repo}",
+            public_message="GitHub writes are not allowed for the requested repository",
+        )
 
     if action == "repo_create":
         require_repo_creation_target(app, owner, repo)
     elif action == "workflow_dispatch":
         if workflow is None:
-            raise RuntimeError("workflow dispatch authorization requires an exact workflow target")
+            raise WritePolicyDenied(
+                "workflow dispatch authorization requires an exact workflow target",
+                public_message="Workflow dispatch authorization requires an exact workflow target",
+            )
         require_workflow_dispatch_target(
             app,
             owner,
@@ -253,7 +282,10 @@ def require_action_enabled(app: AppContext, action: str) -> None:
     """Enforce global and high-risk operation switches before target discovery."""
 
     if not app.settings.allow_write_commands:
-        raise RuntimeError("GitHub writes are disabled by MCP_GH_ALLOW_WRITE_COMMANDS")
+        raise WritePolicyDenied(
+            "GitHub writes are disabled by MCP_GH_ALLOW_WRITE_COMMANDS",
+            public_message="GitHub writes are disabled by MCP_GH_ALLOW_WRITE_COMMANDS",
+        )
 
     action_settings = {
         "repo_create": app.settings.allow_repo_creation,
@@ -270,7 +302,10 @@ def require_action_enabled(app: AppContext, action: str) -> None:
             "content_commit": "MCP_GH_ALLOW_CONTENT_COMMITS",
             "pr_merge": "MCP_GH_ALLOW_PR_MERGE",
         }[action]
-        raise RuntimeError(f"GitHub action {action!r} is disabled by {env_name}")
+        raise WritePolicyDenied(
+            f"GitHub action {action!r} is disabled by {env_name}",
+            public_message=f"GitHub action is disabled by {env_name}",
+        )
 
 
 def parse_search_result(result: Any) -> tuple[list[Any], int]:
@@ -371,7 +406,10 @@ def validate_repo_path(path: str) -> None:
         or any(part in {"", ".", ".."} for part in parts)
         or any(part.casefold() == ".git" for part in parts)
     ):
-        raise ValueError(f"invalid repository-relative file path: {path!r}")
+        raise RequestRejected(
+            "Invalid repository-relative file path.",
+            internal_message=f"invalid repository-relative file path: {path!r}",
+        )
 
 
 def validate_repo_directory_path(path: str) -> None:
@@ -382,7 +420,10 @@ def validate_repo_directory_path(path: str) -> None:
     try:
         validate_repo_path(path)
     except ValueError as exc:
-        raise ValueError(f"invalid repository-relative directory path: {path!r}") from exc
+        raise RequestRejected(
+            "Invalid repository-relative directory path.",
+            internal_message=f"invalid repository-relative directory path: {path!r}",
+        ) from exc
 
 
 def validate_branch(branch: str) -> None:
@@ -401,7 +442,7 @@ def validate_branch(branch: str) -> None:
         or "\\" in branch
         or invalid is not None
     ):
-        raise ValueError("branch is not a valid Git branch name")
+        raise RequestRejected("branch is not a valid Git branch name")
 
 
 async def api_json_write(

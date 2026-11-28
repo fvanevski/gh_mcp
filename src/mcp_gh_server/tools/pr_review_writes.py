@@ -7,6 +7,7 @@ from typing import Any, Literal
 from mcp.server.mcpserver import Context
 
 from ..gh_client import GhClient
+from ..operational_errors import RequestRejected, WritePolicyDenied
 from ..pr_write_models import PullRequestReviewSubmission
 from ..request_governor import GitHubRequestResult
 from ..reviewer_auth import ReviewerPrincipal
@@ -19,6 +20,7 @@ from ..tooling import (
 )
 from ..write_contracts import (
     WriteOutcomeMetadata,
+    WritePreconditionMismatch,
     execute_write_readback,
     require_write_precondition,
     run_api_json_write_with_metadata,
@@ -99,17 +101,23 @@ async def _submit_review(
     app = app_from_context(ctx)
     require_write_enabled(app, owner, repo, action="pr_review")
     if action in {"request_changes", "comment"} and not body.strip():
-        raise ValueError(f"a non-empty review body is required for {action}")
+        raise RequestRejected(
+            "A non-empty review body is required for this action.",
+            internal_message=f"a non-empty review body is required for {action}",
+        )
 
     expected = expected_head_sha.casefold()
     if not OBJECT_SHA_RE.fullmatch(expected):
-        raise ValueError("expected_head_sha must be an exact 40-character Git object id")
+        raise RequestRejected("expected_head_sha must be an exact 40-character Git object id")
 
     reviewer_actions = {"approve", "request_changes"}
     if action in reviewer_actions and not expected_reviewer_login:
-        raise ValueError(f"expected_reviewer_login is required for {action}")
+        raise RequestRejected(
+            "expected_reviewer_login is required for this action.",
+            internal_message=f"expected_reviewer_login is required for {action}",
+        )
     if action == "comment" and expected_reviewer_login is not None:
-        raise ValueError("gh_comment_pr_review does not accept a reviewer identity")
+        raise RequestRejected("gh_comment_pr_review does not accept a reviewer identity")
 
     actor_login: str | None = None
     review_client: GhClient | None = None
@@ -133,7 +141,7 @@ async def _submit_review(
             actor_login = await _ordinary_login(app)
             verified = await current_head()
             if verified != expected:
-                raise RuntimeError(
+                raise WritePreconditionMismatch(
                     f"Pull request head changed from expected {expected!r} to {verified!r}; "
                     "no review was attempted"
                 )
@@ -142,23 +150,32 @@ async def _submit_review(
 
         principal = ReviewerPrincipal.from_settings(app.settings)
         if principal is None:
-            raise RuntimeError(
+            raise WritePolicyDenied(
                 "reviewer_not_configured: an independent reviewer principal is required; "
-                "no review was attempted"
+                "no review was attempted",
+                public_message=(
+                    "reviewer_not_configured: configure an independent reviewer principal."
+                ),
             )
 
         assert expected_reviewer_login is not None
         advisory_identity = await principal.resolve_identity_read_only(owner, repo)
         if advisory_identity.login.casefold() != expected_reviewer_login.casefold():
-            raise ValueError(
-                f"configured reviewer login {advisory_identity.login!r} does not match "
-                f"expected_reviewer_login {expected_reviewer_login!r}; no review was attempted"
+            raise RequestRejected(
+                "Configured reviewer identity mismatch; verify expected_reviewer_login.",
+                internal_message=(
+                    f"configured reviewer login {advisory_identity.login!r} does not match "
+                    f"expected_reviewer_login {expected_reviewer_login!r}; no review was attempted"
+                ),
             )
 
         if action == "approve" and author.casefold() == advisory_identity.login.casefold():
-            raise ValueError(
-                f"configured reviewer {advisory_identity.login!r} is the pull request author "
-                "and cannot approve its own pull request; no review was attempted"
+            raise RequestRejected(
+                "The independent reviewer is the pull request author and cannot approve.",
+                internal_message=(
+                    f"configured reviewer {advisory_identity.login!r} is the pull request author "
+                    "and cannot approve its own pull request; no review was attempted"
+                ),
             )
 
         # For a GitHub App this mints one narrowly scoped installation token, then
@@ -175,7 +192,7 @@ async def _submit_review(
         # minting/identity verification cannot race the actual formal review.
         verified = await current_head()
         if verified != expected:
-            raise RuntimeError(
+            raise WritePreconditionMismatch(
                 f"Pull request head changed from expected {expected!r} to {verified!r}; "
                 "no review was attempted"
             )

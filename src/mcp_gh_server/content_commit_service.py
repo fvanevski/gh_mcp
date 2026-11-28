@@ -8,10 +8,12 @@ from typing import Any
 from urllib.parse import quote
 
 from .models import CommitFile
+from .operational_errors import RequestRejected
 from .request_governor import GitHubRequestError, GitHubRequestResult
 from .tooling import OBJECT_SHA_RE, AppContext
 from .write_contracts import (
     WriteOutcomeMetadata,
+    WritePreconditionMismatch,
     combine_warnings,
     execute_write_readback,
     run_api_json_write_with_metadata,
@@ -99,7 +101,7 @@ async def prepare_content_commit_base(
     normalized_expected_head = expected_head_sha.casefold()
     actual_head_sha = await read_exact_branch_head(app, owner, repo, branch)
     if actual_head_sha != normalized_expected_head:
-        raise RuntimeError(
+        raise WritePreconditionMismatch(
             f"Branch {branch!r} head mismatch: expected {expected_head_sha}, "
             f"found {actual_head_sha}; no commit objects were created"
         )
@@ -277,7 +279,7 @@ async def commit_materialized_files(
         raise RuntimeError("GitHub did not return the newly created tree SHA")
     tree_sha = tree_sha.casefold()
     if tree_sha == base.base_tree_sha:
-        raise ValueError("the supplied files do not change the branch tree")
+        raise RequestRejected("the supplied files do not change the branch tree")
 
     commit_result = await run_api_json_write_with_metadata(
         app.client,

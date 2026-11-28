@@ -9,6 +9,7 @@ from mcp.server.mcpserver import Context
 from pydantic import Field
 
 from ..models import GitRefInput
+from ..operational_errors import RequestRejected, WritePolicyDenied
 from ..release_exact_models import ReleaseExactResult
 from ..request_governor import GitHubRequestError, GitHubRequestResult
 from ..tooling import (
@@ -104,9 +105,13 @@ async def _require_draft_release_visibility(
     permissions = raw.get("permissions") if isinstance(raw, dict) else None
     push = permissions.get("push") if isinstance(permissions, dict) else None
     if push is not True:
-        raise RuntimeError(
+        raise WritePolicyDenied(
             "GitHub repository permissions do not prove push access; "
-            "draft release visibility is unverified"
+            "draft release visibility is unverified",
+            public_message=(
+                "Repository permissions do not prove push access; draft release visibility is "
+                "unverified."
+            ),
         )
 
 
@@ -133,7 +138,7 @@ async def _read_release_by_tag_all_states(
             f"page={page}",
         )
         if not isinstance(raw, list):
-            raise RuntimeError(
+            raise WritePreconditionMismatch(
                 "GitHub returned an unexpected releases-list response; "
                 "release absence is unverified"
             )
@@ -144,7 +149,7 @@ async def _read_release_by_tag_all_states(
         if len(raw) < _RELEASES_PER_PAGE:
             return None
 
-    raise RuntimeError(
+    raise WritePreconditionMismatch(
         f"GitHub release listing exceeded {_MAX_RELEASE_LIST_PAGES * _RELEASES_PER_PAGE} "
         "items; release absence is unverified"
     )
@@ -190,7 +195,7 @@ async def _read_tag_commit_sha(
         return result.object_sha
     if result.object_type == "tag" and result.peeled_commit_sha is not None:
         return result.peeled_commit_sha
-    raise RuntimeError(
+    raise WritePreconditionMismatch(
         f"release tag refs/tags/{tag_name} does not resolve authoritatively to a commit"
     )
 
@@ -265,9 +270,9 @@ async def gh_create_release_exact(
     logger.info("MCP tool invocation reached server: tool=gh_create_release_exact")
     GitRefInput(owner=owner, repo=repo, ref=f"tags/{tag_name}")
     if not OBJECT_SHA_RE.fullmatch(expected_target_sha):
-        raise ValueError("expected_target_sha must be exactly 40 hexadecimal characters")
+        raise RequestRejected("expected_target_sha must be exactly 40 hexadecimal characters")
     if make_latest and (draft or prerelease):
-        raise ValueError("draft or prerelease releases cannot be marked as latest")
+        raise RequestRejected("draft or prerelease releases cannot be marked as latest")
 
     app = app_from_context(ctx)
     require_write_enabled(app, owner, repo, action="release_create")

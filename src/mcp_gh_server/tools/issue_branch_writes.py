@@ -10,6 +10,7 @@ from mcp.server.mcpserver import Context
 from pydantic import Field
 
 from ..git_write_models import BranchCreate
+from ..operational_errors import RequestRejected
 from ..request_governor import GitHubRequestError, GitHubRequestResult
 from ..tooling import (
     OBJECT_SHA_RE,
@@ -207,7 +208,7 @@ async def gh_create_branch(
     validate_branch(name)
     if base is not None:
         if OBJECT_SHA_RE.fullmatch(base):
-            raise ValueError(
+            raise RequestRejected(
                 "base accepts branch names only; use gh_create_branch_from_sha "
                 "with base_sha for an immutable commit base"
             )
@@ -230,7 +231,10 @@ async def gh_create_branch(
         "GET",
     )
     if not isinstance(issue, dict) or "pull_request" in issue:
-        raise ValueError(f"#{issue_number} is not an issue eligible for a linked branch")
+        raise RequestRejected(
+            "Requested number is not an issue eligible for a linked branch.",
+            internal_message=f"#{issue_number} is not an issue eligible for a linked branch",
+        )
     issue_node_id = issue.get("node_id")
     if not isinstance(issue_node_id, str) or not issue_node_id:
         raise RuntimeError("GitHub did not return the issue node ID")

@@ -18,6 +18,7 @@ from ..content_commit_service import (
     read_exact_branch_head,
 )
 from ..models import CommitFile
+from ..operational_errors import RequestRejected
 from ..patch_models import FilePatch, PatchFileEvidence, PatchFilesResult
 from ..tooling import (
     OBJECT_SHA_RE,
@@ -28,6 +29,7 @@ from ..tooling import (
     validate_branch,
     validate_repo_path,
 )
+from ..write_contracts import WritePreconditionMismatch
 from .content_writes import _validate_commit_message
 
 
@@ -56,13 +58,19 @@ def _materialize_edits(path: str, original: str, patch: FilePatch) -> tuple[str,
     for edit_index, edit in enumerate(patch.edits, start=1):
         starts = _find_all_occurrences(original, edit.old_text)
         if not starts:
-            raise ValueError(
-                f"patch {path!r} edit {edit_index} old_text was not found in the original file"
+            raise RequestRejected(
+                "Patch old_text was not found in the original file; re-read exact source.",
+                internal_message=(
+                    f"patch {path!r} edit {edit_index} old_text was not found in the original file"
+                ),
             )
         if len(starts) != 1:
-            raise ValueError(
-                f"patch {path!r} edit {edit_index} old_text occurs {len(starts)} times "
-                "in the original file; exact-context edits require exactly one occurrence"
+            raise RequestRejected(
+                "Patch old_text must occur exactly once in the original file.",
+                internal_message=(
+                    f"patch {path!r} edit {edit_index} old_text occurs {len(starts)} times "
+                    "in the original file; exact-context edits require exactly one occurrence"
+                ),
             )
         start = starts[0]
         spans.append((start, start + len(edit.old_text), edit.new_text))
@@ -70,7 +78,10 @@ def _materialize_edits(path: str, original: str, patch: FilePatch) -> tuple[str,
     ordered = sorted(spans, key=lambda item: (item[0], item[1]))
     for previous, current in pairwise(ordered):
         if current[0] < previous[1]:
-            raise ValueError(f"patch {path!r} contains overlapping exact-context source spans")
+            raise RequestRejected(
+                "Patch contains overlapping exact-context source spans.",
+                internal_message=f"patch {path!r} contains overlapping exact-context source spans",
+            )
 
     pieces: list[str] = []
     cursor = 0
@@ -121,7 +132,10 @@ async def _resolve_patch_target(
         matches = [entry for entry in entries if entry.get("path") == component]
         if len(matches) != 1:
             if not matches:
-                raise ValueError(f"patch target {path!r} does not exist at the expected head")
+                raise RequestRejected(
+                    "Patch target does not exist at the expected head.",
+                    internal_message=f"patch target {path!r} does not exist at the expected head",
+                )
             raise RuntimeError(
                 f"GitHub returned ambiguous tree entries while resolving patch target {path!r}"
             )
@@ -136,18 +150,27 @@ async def _resolve_patch_target(
         is_final = index == len(components) - 1
         if not is_final:
             if entry_type != "tree" or entry_mode != "040000":
-                raise ValueError(
-                    f"patch target {path!r} does not exist as a file at the expected head"
+                raise RequestRejected(
+                    "Patch target does not exist as a file at the expected head.",
+                    internal_message=(
+                        f"patch target {path!r} does not exist as a file at the expected head"
+                    ),
                 )
             tree_sha = entry_sha
             continue
 
         if entry_type != "blob":
-            raise ValueError(f"patch target {path!r} is not an existing file")
+            raise RequestRejected(
+                "Patch target is not an existing file.",
+                internal_message=f"patch target {path!r} is not an existing file",
+            )
         if entry_mode not in {"100644", "100755"}:
-            raise ValueError(
-                f"patch target {path!r} uses unsupported Git mode {entry_mode!r}; "
-                "only regular and executable UTF-8 text files may be patched"
+            raise RequestRejected(
+                "Patch target must be a regular or executable UTF-8 text file.",
+                internal_message=(
+                    f"patch target {path!r} uses unsupported Git mode {entry_mode!r}; "
+                    "only regular and executable UTF-8 text files may be patched"
+                ),
             )
 
         entry_size = entry.get("size")
@@ -183,7 +206,12 @@ async def _read_utf8_blob(
     ):
         raise RuntimeError(f"GitHub blob identity mismatch for patch target {path!r}")
     if result.get("encoding") != "base64":
-        raise ValueError(f"patch target {path!r} is not available as a supported UTF-8 text blob")
+        raise RequestRejected(
+            "Patch target is not available as supported UTF-8 text.",
+            internal_message=(
+                f"patch target {path!r} is not available as a supported UTF-8 text blob"
+            ),
+        )
     encoded = result.get("content")
     if not isinstance(encoded, str):
         raise RuntimeError(f"GitHub did not return blob content for patch target {path!r}")
@@ -191,20 +219,32 @@ async def _read_utf8_blob(
     max_encoded_chars = 4 * ((max_bytes + 2) // 3)
     encoded_chars = sum(not char.isspace() for char in encoded)
     if encoded_chars > max_encoded_chars:
-        raise ValueError(f"file {path!r} exceeds MCP_GH_MAX_FILE_BYTES={max_bytes}")
+        raise RequestRejected(
+            "Request exceeds MCP_GH_MAX_FILE_BYTES.",
+            internal_message=f"file {path!r} exceeds MCP_GH_MAX_FILE_BYTES={max_bytes}",
+        )
 
     try:
         raw = base64.b64decode("".join(encoded.split()), validate=True)
     except (ValueError, binascii.Error) as exc:
         raise RuntimeError(f"GitHub returned invalid base64 for patch target {path!r}") from exc
     if len(raw) > max_bytes:
-        raise ValueError(f"file {path!r} exceeds MCP_GH_MAX_FILE_BYTES={max_bytes}")
+        raise RequestRejected(
+            "Request exceeds MCP_GH_MAX_FILE_BYTES.",
+            internal_message=f"file {path!r} exceeds MCP_GH_MAX_FILE_BYTES={max_bytes}",
+        )
     if b"\x00" in raw:
-        raise ValueError(f"patch target {path!r} appears to be binary and is unsupported")
+        raise RequestRejected(
+            "Patch target appears to be binary and is unsupported.",
+            internal_message=f"patch target {path!r} appears to be binary and is unsupported",
+        )
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise ValueError(f"patch target {path!r} is not valid UTF-8 text") from exc
+        raise RequestRejected(
+            "Patch target is not valid UTF-8 text.",
+            internal_message=f"patch target {path!r} is not valid UTF-8 text",
+        ) from exc
 
 
 async def _resolve_all_patches(
@@ -228,8 +268,12 @@ async def _resolve_all_patches(
             tree_cache,
         )
         if advertised_size is not None and advertised_size > app.settings.max_file_bytes:
-            raise ValueError(
-                f"file {patch.path!r} exceeds MCP_GH_MAX_FILE_BYTES={app.settings.max_file_bytes}"
+            raise RequestRejected(
+                "Request exceeds MCP_GH_MAX_FILE_BYTES.",
+                internal_message=(
+                    f"file {patch.path!r} exceeds "
+                    f"MCP_GH_MAX_FILE_BYTES={app.settings.max_file_bytes}"
+                ),
             )
 
         original = await _read_utf8_blob(
@@ -242,12 +286,18 @@ async def _resolve_all_patches(
         )
         materialized, edit_count = _materialize_edits(patch.path, original, patch)
         if materialized == original:
-            raise ValueError(f"patch {patch.path!r} does not change the original file")
+            raise RequestRejected(
+                "Patch does not change the original file.",
+                internal_message=f"patch {patch.path!r} does not change the original file",
+            )
         materialized_bytes = len(materialized.encode())
         if materialized_bytes > app.settings.max_file_bytes:
-            raise ValueError(
-                f"patched file {patch.path!r} exceeds MCP_GH_MAX_FILE_BYTES="
-                f"{app.settings.max_file_bytes}"
+            raise RequestRejected(
+                "Request exceeds MCP_GH_MAX_FILE_BYTES.",
+                internal_message=(
+                    f"patched file {patch.path!r} exceeds MCP_GH_MAX_FILE_BYTES="
+                    f"{app.settings.max_file_bytes}"
+                ),
             )
         aggregate_materialized_bytes += materialized_bytes
         resolved.append(
@@ -261,49 +311,76 @@ async def _resolve_all_patches(
         )
 
     if aggregate_materialized_bytes > app.settings.max_commit_bytes:
-        raise ValueError(
-            f"patched file contents exceed MCP_GH_MAX_COMMIT_BYTES={app.settings.max_commit_bytes}"
+        raise RequestRejected(
+            "Request exceeds MCP_GH_MAX_COMMIT_BYTES.",
+            internal_message=(
+                f"patched file contents exceed "
+                f"MCP_GH_MAX_COMMIT_BYTES={app.settings.max_commit_bytes}"
+            ),
         )
     return resolved
 
 
 def _validate_patch_request(app: AppContext, patches: list[FilePatch]) -> None:
     if not patches:
-        raise ValueError("patches must contain at least one file patch")
+        raise RequestRejected("patches must contain at least one file patch")
     if len(patches) > app.settings.max_commit_files:
-        raise ValueError(f"patches exceeds MCP_GH_MAX_COMMIT_FILES={app.settings.max_commit_files}")
+        raise RequestRejected(
+            "Request exceeds MCP_GH_MAX_COMMIT_FILES.",
+            internal_message=(
+                f"patches exceeds MCP_GH_MAX_COMMIT_FILES={app.settings.max_commit_files}"
+            ),
+        )
 
     paths: set[str] = set()
     aggregate_patch_bytes = 0
     for patch in patches:
         validate_repo_path(patch.path)
         if patch.path in paths:
-            raise ValueError(f"duplicate patch path: {patch.path!r}")
+            raise RequestRejected(
+                "Duplicate patch paths are not allowed.",
+                internal_message=f"duplicate patch path: {patch.path!r}",
+            )
         paths.add(patch.path)
         if not patch.edits:
-            raise ValueError(f"patch {patch.path!r} must contain at least one edit")
+            raise RequestRejected(
+                "Each patch must contain at least one edit.",
+                internal_message=f"patch {patch.path!r} must contain at least one edit",
+            )
         for edit_index, edit in enumerate(patch.edits, start=1):
             if not edit.old_text:
-                raise ValueError(
-                    f"patch {patch.path!r} edit {edit_index} old_text must not be empty"
+                raise RequestRejected(
+                    "Patch old_text must not be empty.",
+                    internal_message=(
+                        f"patch {patch.path!r} edit {edit_index} old_text must not be empty"
+                    ),
                 )
             old_bytes = len(edit.old_text.encode())
             new_bytes = len(edit.new_text.encode())
             if old_bytes > app.settings.max_file_bytes:
-                raise ValueError(
-                    f"patch {patch.path!r} edit {edit_index} old_text exceeds "
-                    f"MCP_GH_MAX_FILE_BYTES={app.settings.max_file_bytes}"
+                raise RequestRejected(
+                    "Request exceeds MCP_GH_MAX_FILE_BYTES.",
+                    internal_message=(
+                        f"patch {patch.path!r} edit {edit_index} old_text exceeds "
+                        f"MCP_GH_MAX_FILE_BYTES={app.settings.max_file_bytes}"
+                    ),
                 )
             if new_bytes > app.settings.max_file_bytes:
-                raise ValueError(
-                    f"patch {patch.path!r} edit {edit_index} new_text exceeds "
-                    f"MCP_GH_MAX_FILE_BYTES={app.settings.max_file_bytes}"
+                raise RequestRejected(
+                    "Request exceeds MCP_GH_MAX_FILE_BYTES.",
+                    internal_message=(
+                        f"patch {patch.path!r} edit {edit_index} new_text exceeds "
+                        f"MCP_GH_MAX_FILE_BYTES={app.settings.max_file_bytes}"
+                    ),
                 )
             aggregate_patch_bytes += old_bytes + new_bytes
 
     if aggregate_patch_bytes > app.settings.max_commit_bytes:
-        raise ValueError(
-            f"patch text exceeds MCP_GH_MAX_COMMIT_BYTES={app.settings.max_commit_bytes}"
+        raise RequestRejected(
+            "Request exceeds MCP_GH_MAX_COMMIT_BYTES.",
+            internal_message=(
+                f"patch text exceeds MCP_GH_MAX_COMMIT_BYTES={app.settings.max_commit_bytes}"
+            ),
         )
 
 
@@ -324,7 +401,7 @@ async def gh_patch_files(
     require_write_enabled(app, owner, repo, action="content_commit")
     validate_branch(branch)
     if not OBJECT_SHA_RE.fullmatch(expected_head_sha):
-        raise ValueError("expected_head_sha must be a full 40-character Git object SHA")
+        raise RequestRejected("expected_head_sha must be a full 40-character Git object SHA")
     _validate_commit_message(commit_message)
     _validate_patch_request(app, patches)
 
@@ -342,7 +419,7 @@ async def gh_patch_files(
     # avoidable orphan blobs/tree/commit objects.
     final_prewrite_head = await read_exact_branch_head(app, owner, repo, branch)
     if final_prewrite_head != base.previous_head_sha:
-        raise RuntimeError(
+        raise WritePreconditionMismatch(
             f"Branch {branch!r} head changed during exact-context patch validation: "
             f"expected {base.previous_head_sha}, found {final_prewrite_head}; "
             "no commit objects were created"
