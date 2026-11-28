@@ -1,0 +1,6 @@
+# Disposable Qualification Fixture for Issue #90
+# Run ID: 20261128T183026Z
+# Do not merge. Owned by fvanevski.
+
+line_1_primary_thread = "Synthetic finding 1: already addressed in fixture evidence for qualification."
+line_2_reserved_thread = "Synthetic finding 2: reserved unresolved for post-merge 0.10.0 acceptance."
